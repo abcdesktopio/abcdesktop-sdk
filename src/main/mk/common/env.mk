@@ -49,10 +49,16 @@ ENV_FILE_DIR := $(dir $(firstword $(MAKEFILE_LIST)))
 # Step 1: Save original BUILD_TYPE if provided via command line/environment
 _BUILD_TYPE_CMDLINE := $(BUILD_TYPE)
 
+define export_env_keys
+$(eval _ENV_KEYS := $(shell sed -nE 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=.*/\1/p' "$(1)"))
+$(if $(filter 0,$(.SHELLSTATUS)),,$(error Impossible de lire $(1)))
+$(if $(strip $(_ENV_KEYS)),$(eval export $(_ENV_KEYS)))
+endef
+
 # Step 2: Always include common .env if it exists (contains BUILD_TYPE)
 ifneq ("$(wildcard $(ENV_FILE_DIR).env)","")
     include $(ENV_FILE_DIR).env
-    export
+    $(call export_env_keys,$(ENV_FILE_DIR).env)
 endif
 
 # Step 3: Restore BUILD_TYPE from command line if it was provided
@@ -65,7 +71,7 @@ ifneq ($(BUILD_TYPE),)
     ENV_FILE := $(ENV_FILE_DIR).env.$(shell echo $(BUILD_TYPE) | tr A-Z a-z)
     ifneq ("$(wildcard $(ENV_FILE))","")
         include $(ENV_FILE)
-        export
+        $(call export_env_keys,$(ENV_FILE))
     endif
 endif
 
