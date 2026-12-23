@@ -1,0 +1,86 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Hadolint linter (Dockerfile static-analysis CLI)
+# -----------------------------------------------------------------------------
+# Description : lints Dockerfiles for best practices, anti-patterns, unquoted
+#               variables and ordering mistakes. Fully self-contained: no
+#               other tool of this repository is required to build, run or
+#               upgrade it.
+#
+# Usage :
+#   Build  : docker build -t hadolint:2.16.1 -f Dockerfile.hadolint .
+#   Lint   : docker run --rm -v "$PWD:/scan:ro" hadolint:2.16.1
+#            # default CMD = hadolint /scan/Dockerfile
+#   Other  : docker run --rm -v "$PWD:/scan:ro" hadolint:2.16.1 /scan/Dockerfile.trivy
+#            # any argument after the image name replaces the default CMD
+#   All    : docker run --rm -v "$PWD:/scan:ro" --entrypoint sh hadolint:2.16.1 \
+#              -c 'hadolint /scan/Dockerfile*'
+#            # glob every Dockerfile of the mount (needs a shell)
+#   Stdin  : docker run --rm -i hadolint:2.16.1 -
+#            # lint a stream instead of a file ("-" is the stdin argument)
+#   Config : a .hadolint.yaml is auto-discovered from the working directory
+#            (/scan); mount it beside the Dockerfiles to override rules.
+#   Version: docker run --rm --entrypoint hadolint hadolint:2.16.1 --version
+#
+# Build arguments (all defaulted, all overridable with --build-arg) :
+#   HADOLINT_VERSION  pinned CLI version                    (default 2.16.1)
+#   HADOLINT_SHA256   release binary fingerprint            (required on version bump)
+#   HADOLINT_UID      uid of the dedicated `hadolint` user  (default 1000)
+#   HADOLINT_GID      gid of the dedicated `hadolint` group (default 1000)
+#
+# Runtime contract :
+#   Mount the directory holding the Dockerfiles at /scan (read-only is
+#   enough: linting never writes). Reports go to stdout and the exit code is
+#   non-zero when a diagnostic reaches the failure threshold (default
+#   `info`; `--failure-threshold warning` fails on warnings and errors).
+#   `--user` overrides the baked-in user.
+#
+# Version bump (breaking change if forgotten) :
+#   HADOLINT_SHA256 must match the binary or the build FAILS. Cross-check the
+#   value against the checksums file published by the project for that tag:
+#   curl -fsSL https://github.com/hadolint/hadolint/releases/download/v<V>/checksums.sha256 | grep linux-x86_64
+#   (assets are named hadolint-linux-x86_64 from v2.16.1 on; older tags used
+#   hadolint-Linux-x86_64 — adapt the URL below when pinning an older tag)
+#
+# Integration : `make test-accounts-dockerfile` builds this image and lints
+#   the Python runtime Dockerfile used by the accounts module.
+# =============================================================================
+
+# ---- Base -------------------------------------------------------------------
+# Plain Alpine: the hadolint binary is statically linked, no runtime needed.
+FROM alpine:3.22
+
+# ---- Pinned inputs ----------------------------------------------------------
+ARG HADOLINT_VERSION=2.16.1
+ARG HADOLINT_SHA256=a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244
+ARG HADOLINT_UID=1000
+ARG HADOLINT_GID=1000
+LABEL org.opencontainers.image.title="Hadolint linter" \
+      org.opencontainers.image.description="Lints mounted Dockerfiles for best practices and anti-patterns" \
+      org.opencontainers.image.version="${HADOLINT_VERSION}"
+
+# ---- Install the CLI ---------------------------------------------------------
+# busybox wget, not curl: no extra package, no curl binary in the final layer.
+# ca-certificates is the only addition: release download over TLS.
+# apk upgrade patches the OS layer at build time: base images lag behind the
+# Alpine repos, `--pull` alone does not clear those CVEs (trivy-measured).
+RUN apk upgrade --no-cache \
+ && apk add --no-cache ca-certificates \
+ && wget -qO /usr/local/bin/hadolint \
+      "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64" \
+ && echo "${HADOLINT_SHA256}  /usr/local/bin/hadolint" | sha256sum -c - \
+ && chmod +x /usr/local/bin/hadolint
+
+# ---- Non-root runtime user ----------------------------------------------------
+# Runs as the dedicated `hadolint` user, never root. Defaults UID/GID 1000;
+# consumers pass their own identity either at build time (--build-arg
+# HADOLINT_UID/GID) or at run time (--user, which wins).
+RUN addgroup -g ${HADOLINT_GID} -S hadolint \
+ && adduser -u ${HADOLINT_UID} -G hadolint -S -h /home/hadolint -s /sbin/nologin hadolint
+
+# ---- Runtime -------------------------------------------------------------------
+# WORKDIR doubles as the auto-discovery root for a mounted .hadolint.yaml.
+WORKDIR /scan
+USER hadolint
+ENTRYPOINT ["hadolint"]
+CMD ["/scan/Dockerfile"]

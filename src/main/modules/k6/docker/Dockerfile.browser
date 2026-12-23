@@ -1,0 +1,41 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# k6 browser-testing runtime
+# -----------------------------------------------------------------------------
+# Description : uses the versioned official Grafana k6 image with Chromium,
+#               without embedding project sources or rebuilding the k6 binary.
+#
+# Usage :
+#   Build : docker build --pull --build-arg K6_VERSION=2.4.0 \
+#             -t k6-browser:2.4.0 \
+#             -f src/main/modules/k6/docker/Dockerfile.browser src/main/modules/k6/docker
+#   Run   : docker run --rm k6-browser:2.4.0 version
+#
+# Build argument :
+#   K6_VERSION  official k6 browser image version (default 2.4.0)
+#
+# Runtime contract :
+#   Scripts, resources, and reports are supplied by the caller at runtime.
+#   Keeps the official image's Chromium, k6 binary and /home/k6 workdir.
+#   HOME=/tmp allows callers to run with an arbitrary UID.
+#   The official image sets K6_BROWSER_ARGS=no-sandbox: use trusted sites only.
+#
+# Version bump :
+#   Check that the corresponding official -with-browser tag exists and
+#   validate k6 scripts and Chromium startup before changing K6_VERSION.
+# =============================================================================
+
+# ---- Versioned official browser runtime --------------------------------------
+ARG K6_VERSION=2.4.0
+FROM docker.io/grafana/k6:${K6_VERSION}-with-browser
+
+# ---- Image metadata ----------------------------------------------------------
+ARG K6_VERSION
+LABEL org.opencontainers.image.title="k6 browser-testing runtime" \
+      org.opencontainers.image.description="Official Grafana k6 with Chromium" \
+      org.opencontainers.image.version="${K6_VERSION}"
+
+# ---- Runtime -----------------------------------------------------------------
+ENV HOME=/tmp
+USER 12345
+ENTRYPOINT ["k6"]

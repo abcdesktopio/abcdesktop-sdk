@@ -1,0 +1,52 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Generic YAML and JSON utility runtime
+# -----------------------------------------------------------------------------
+# Description : rebuilds version-pinned yq with a patched Go compiler and
+#               provides the official jq binary.
+#
+# Usage :
+#   Build : docker build -t yaml-tools:local \
+#             -f src/main/modules/util/docker/Dockerfile.yq src/main/modules/util/docker
+#   Run   : docker run --rm yaml-tools:local --version
+#   jq    : docker run --rm --entrypoint jq yaml-tools:local --version
+#
+# Build arguments :
+#   YQ_VERSION  yq source module and official runtime version (default 4.55.1)
+#   JQ_VERSION  official jq image version (default 1.8.2)
+#   GO_VERSION  pinned compiler version (default 1.27.5)
+#
+# Runtime contract :
+#   Inputs are supplied through stdin or caller-provided mounts.
+#   The upstream yq image's non-root identity and entrypoint are preserved.
+#   yq is rebuilt locally, not the unchanged official release binary.
+#   Runtime packages are upgraded within the upstream Alpine release branch.
+#   Go module downloads retain checksum-database verification.
+# =============================================================================
+
+ARG YQ_VERSION=4.55.1
+ARG JQ_VERSION=1.8.2
+ARG GO_VERSION=1.27.5
+FROM golang:${GO_VERSION}-trixie AS build
+ARG YQ_VERSION
+ENV GOTOOLCHAIN=local
+WORKDIR /src/yq
+RUN go mod download "github.com/mikefarah/yq/v4@v${YQ_VERSION}" \
+    && cp -a "$(go env GOMODCACHE)/github.com/mikefarah/yq/v4@v${YQ_VERSION}/." . \
+    && chmod -R u+w .
+RUN CGO_ENABLED=0 go build -p 2 -mod=readonly -trimpath -buildvcs=false \
+    -ldflags "-s -w" -o /usr/bin/yq .
+
+FROM ghcr.io/jqlang/jq:${JQ_VERSION} AS jq
+FROM docker.io/mikefarah/yq:${YQ_VERSION}
+USER root
+RUN apk upgrade --no-cache
+COPY --from=build /usr/bin/yq /usr/bin/yq
+COPY --from=jq /jq /usr/local/bin/jq
+USER 1000:1000
+
+ARG YQ_VERSION
+ARG JQ_VERSION
+LABEL org.opencontainers.image.title="YAML and JSON utility runtime" \
+      org.opencontainers.image.description="Mike Farah yq rebuilt with a patched Go compiler, with jq" \
+      org.opencontainers.image.version="yq-${YQ_VERSION}_jq-${JQ_VERSION}"

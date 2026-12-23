@@ -1,0 +1,77 @@
+# =============================================================================
+# Playwright BDD end-to-end test runtime
+# -----------------------------------------------------------------------------
+# Description : combines browser-matched Playwright, playwright-bdd and the
+#               npm dependencies from src/main/modules/e2e/src/package.json. Only the
+#               manifest and lock are copied; scenarios stay outside.
+#
+# Usage (from the project root) :
+#   Build   : docker build -t e2e-bdd \
+#               -f src/main/modules/e2e/docker/Dockerfile.playwright src/main/modules/e2e
+#   Version : docker run --rm --entrypoint playwright e2e-bdd --version
+#   Run     : stage the BDD sources and run bddgen before Playwright.
+#             See src/doc/docs/e2e/index.md for the workflow.
+#
+# Build arguments :
+#   KUBECTL_VERSION  downloaded Kubernetes client (default v1.35.11).
+#                    The download path targets linux/amd64.
+#
+# Runtime contract :
+#   Dependencies remain in /e2e/node_modules, exposed through NODE_PATH and
+# PATH. Mount sources at /e2e/src:ro, the runner at /e2e-run.sh:ro,
+# and writable reports separately. The runner generates and executes BDD tests.
+#   The image retains root by default; pass --user for non-root execution.
+# HOME=/tmp supports arbitrary UIDs.
+#   npm/npx are removed. Live tests need explicitly supplied platform access;
+#   no kubeconfig or application credentials are baked into the image.
+#
+# Version bump :
+#   Keep the base tag and @playwright/test version aligned; the build checks
+#   the installed version. Commit package-lock.json and rebuild with npm ci.
+#   Update KUBECTL_VERSION independently when the target cluster requires it.
+#
+# Integration : the BDD project is maintained under src/main/modules/e2e/.
+# =============================================================================
+
+# ---- Browser-matched base ----------------------------------------------------
+# FROM tag must match the @playwright/test version in package.json (the image
+# ships the matching browsers and the lock pins the matching dependencies).
+FROM mcr.microsoft.com/playwright:v1.65.2-noble
+
+ARG KUBECTL_VERSION=v1.35.11
+
+# ---- System tools and Kubernetes client --------------------------------------
+USER root
+# apt upgrade patches the base layer: published Playwright/noble images lag
+# behind the Ubuntu archive (trivy-measured: 30 fixable CVEs without it).
+RUN apt-get update \
+	&& apt-get upgrade -y \
+	&& apt-get install -y --no-install-recommends ca-certificates curl jq \
+	&& rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL -o /usr/local/bin/kubectl \
+	"https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
+	&& chmod 0755 /usr/local/bin/kubectl
+
+# ---- BDD and reporting dependencies ------------------------------------------
+COPY src/package.json src/package-lock.json /e2e/
+RUN cd /e2e && npm ci --ignore-scripts --no-fund --no-audit \
+	&& npm cache clean --force \
+	&& node -e "const v=require('/e2e/node_modules/@playwright/test/package.json').version; \
+	            if (v !== '1.65.2') throw new Error('@playwright/test ' + v + ' != image 1.65.2')"
+
+# ---- Mounted-source runtime --------------------------------------------------
+# The source project is mounted under /e2e/src; image-owned node_modules remain
+# in /e2e and are available without writing into the mounted source directory.
+ENV NODE_PATH=/e2e/node_modules
+# npm bundles vulnerable dependencies (trivy-measured: tar, glob, minimatch)
+# and is not needed at run time: the CLIs (bddgen, playwright) resolve from
+# /e2e/node_modules/.bin, which PATH below exposes. The apt nodejs package
+# owns these files; removing them from the image is deliberate (the dpkg
+# database then disagrees, which is harmless in a sealed test image).
+RUN rm -rf /usr/lib/node_modules/npm /usr/bin/npm /usr/bin/npx /usr/bin/npm.cmd \
+           /usr/bin/npx.cmd /usr/bin/npm.ps1 /usr/bin/npx.ps1
+ENV PATH="/e2e/node_modules/.bin:${PATH}"
+# Arbitrary --user callers have no writable home; keep scratch files in /tmp.
+ENV HOME=/tmp
+WORKDIR /e2e
+ENTRYPOINT ["bash", "/e2e-run.sh"]

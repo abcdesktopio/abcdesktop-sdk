@@ -1,0 +1,84 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Trivy scanner (Aqua Security CLI)
+# -----------------------------------------------------------------------------
+# Description : scans a mounted directory (filesystem, lockfiles, IaC,
+#               secrets) for vulnerabilities and misconfigurations. Fully
+#               self-contained: no other tool of this repository is required
+#               to build, run or upgrade it.
+#
+# Usage :
+#   Build  : docker build -t trivy:0.77.0 -f Dockerfile.trivy .
+#   Scan   : docker run --rm -v "$PWD:/scan:ro" trivy:0.77.0
+#            # default CMD = trivy fs --scanners vuln,secret,misconfig /scan
+#   Other  : docker run --rm -v "$PWD:/scan:ro" trivy:0.77.0 image alpine:3.22
+#            # any argument after the image name replaces the default CMD
+#   Version: docker run --rm --entrypoint trivy trivy:0.77.0 --version
+#   Cache  : the vulnerability DB is re-downloaded unless the cache is kept:
+#            docker run --rm -v "$PWD:/scan:ro" -v trivy-cache:/home/trivy/.cache trivy:0.77.0
+#
+# Build arguments (all defaulted, all overridable with --build-arg) :
+#   TRIVY_VERSION  pinned CLI version                  (default 0.77.0)
+#   TRIVY_SHA256   release archive fingerprint         (required on version bump)
+#   TRIVY_UID      uid of the dedicated `trivy` user   (default 1000)
+#   TRIVY_GID      gid of the dedicated `trivy` group  (default 1000)
+#
+# Runtime contract :
+#   Mount the scan target at /scan (read-only is enough for fs scans; scanning
+#   container images by name needs network, not the mount). Reports go to
+#   stdout; write one with e.g. `trivy fs -o /scan/report.json /scan`, which
+#   requires a writable /scan. `--user` overrides the baked-in user.
+#   Scanning the host docker daemon (--input /var/run/docker.sock) additionally
+#   requires mounting the socket and passing a --user that may read it.
+#
+# Version bump (breaking change if forgotten) :
+#   TRIVY_SHA256 must match the archive or the build FAILS. Cross-check the
+#   value against the checksums file published by the project for that tag:
+#   curl -fsSL https://github.com/aquasecurity/trivy/releases/download/v<V>/trivy_<V>_checksums.txt | grep Linux-64bit.tar.gz
+#
+# Integration : `make test-accounts-image` builds this image and scans the
+#   image produced from the Python runtime Dockerfile used by the accounts module.
+# =============================================================================
+
+# ---- Base -------------------------------------------------------------------
+# Plain Alpine: the trivy binary is statically linked, no runtime needed.
+FROM alpine:3.22
+
+# ---- Pinned inputs ----------------------------------------------------------
+ARG TRIVY_VERSION=0.77.0
+ARG TRIVY_SHA256=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+ARG TRIVY_UID=1000
+ARG TRIVY_GID=1000
+LABEL org.opencontainers.image.title="Trivy scanner" \
+      org.opencontainers.image.description="Scans a mounted directory for vulnerabilities, secrets and misconfigurations" \
+      org.opencontainers.image.version="${TRIVY_VERSION}"
+
+# ---- Install the CLI ---------------------------------------------------------
+# busybox wget, not curl: no extra package, no curl binary in the final layer.
+# ca-certificates is the only addition: registry/DB downloads over TLS.
+# apk upgrade patches the OS layer at build time: base images lag behind the
+# Alpine repos, `--pull` alone does not clear those CVEs (trivy-measured).
+# The archive is removed in the same layer it is unpacked in.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache ca-certificates \
+ && wget -qO /tmp/trivy.tgz \
+      "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+ && echo "${TRIVY_SHA256}  /tmp/trivy.tgz" | sha256sum -c - \
+ && tar -xzf /tmp/trivy.tgz -C /tmp trivy \
+ && mv /tmp/trivy /usr/local/bin/trivy \
+ && rm /tmp/trivy.tgz
+
+# ---- Non-root runtime user ----------------------------------------------------
+# Runs as the dedicated `trivy` user, never root. Defaults UID/GID 1000;
+# consumers pass their own identity either at build time (--build-arg
+# TRIVY_UID/GID) or at run time (--user, which wins). HOME hosts the
+# vulnerability DB cache (~/.cache/trivy), keepable via a named volume.
+RUN addgroup -g ${TRIVY_GID} -S trivy \
+ && adduser -u ${TRIVY_UID} -G trivy -S -h /home/trivy -s /sbin/nologin trivy
+
+# ---- Runtime -------------------------------------------------------------------
+WORKDIR /scan
+USER trivy
+ENV TRIVY_CACHE_DIR=/home/trivy/.cache/trivy
+ENTRYPOINT ["trivy"]
+CMD ["fs", "--scanners", "vuln,secret,misconfig", "/scan"]

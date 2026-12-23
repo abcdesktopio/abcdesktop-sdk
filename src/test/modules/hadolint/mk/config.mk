@@ -1,0 +1,20 @@
+ifeq ($(origin HADOLINT_TEST_CONFIG_MK), undefined)
+HADOLINT_TEST_CONFIG_MK := 1
+
+HADOLINT_VERSION_DEFAULT := 2.16.1
+HADOLINT_VERSION ?= $(HADOLINT_VERSION_DEFAULT)
+HADOLINT_SHA256_DEFAULT := a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244
+HADOLINT_SHA256 ?= $(HADOLINT_SHA256_DEFAULT)
+HADOLINT_IMAGE_DEFAULT := $(PROJECT_NAME)-hadolint:$(HADOLINT_VERSION)
+HADOLINT_IMAGE ?= $(HADOLINT_IMAGE_DEFAULT)
+HADOLINT_DOCKERFILE := $(RUN_DIR)/src/test/modules/hadolint/docker/Dockerfile.hadolint
+HADOLINT_DOCKER_CONTEXT := $(RUN_DIR)/src/test/modules/hadolint/docker
+HADOLINT_JQ_IMAGE ?= ghcr.io/jqlang/jq:1.7.1
+HADOLINT_SCAN_SCRIPT := $(TEST_MODULES_DIR)/hadolint/scripts/hadolint-scan.sh
+HADOLINT_FILTER := $(TEST_MODULES_DIR)/hadolint/templates/to-trivy.jq
+HADOLINT_COMMON_SHELL_LIB_DIR := $(abspath $(RUN_DIR)/src/test/scripts/shell/common)
+HADOLINT_RUN_OPTIONS ?= --user $(shell id -u):$(shell id -g)
+HADOLINT_FAILURE_THRESHOLD ?= warning
+HADOLINT_CHECK_REPORT_DIR ?= $(RUN_DIR)/target/test/hadolint
+
+endif

@@ -1,0 +1,40 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Generic Python test runtime
+# -----------------------------------------------------------------------------
+# Description : extends a subproject's Python image with its test dependencies.
+#               The base image and test requirements are supplied by the caller.
+#
+# Usage :
+#   Build : docker build --build-arg PYTHON_IMAGE=accounts-python:3.15.3 \
+#             -t accounts-python-test:3.15.3 \
+#             -f src/test/modules/accounts/docker/Dockerfile.python src/test/modules/accounts
+#   Run   : docker run --rm -v "$PWD:/workspace:ro" \
+#             accounts-python-test:3.15.3 -m pytest -p no:cacheprovider \
+#             src/test/modules/accounts
+#
+# Build arguments :
+#   PYTHON_IMAGE  subproject image built from src/main/modules/accounts/docker/Dockerfile.python
+#                 (required; this image must provide the python user)
+#
+# Runtime contract :
+#   The build context must contain requirements.txt. Application sources and
+#   tests are supplied by the caller at runtime and are not copied into the image.
+#   Mount a writable directory when generating coverage files or other reports.
+# =============================================================================
+
+# ---- Subproject runtime ------------------------------------------------------
+ARG PYTHON_IMAGE
+FROM ${PYTHON_IMAGE}
+
+# ---- Test dependencies -------------------------------------------------------
+USER root
+COPY requirements.txt /tmp/test-requirements.txt
+RUN python -m pip install --no-cache-dir -r /tmp/test-requirements.txt \
+ && rm /tmp/test-requirements.txt
+
+# ---- Runtime -----------------------------------------------------------------
+WORKDIR /workspace
+USER python
+ENTRYPOINT ["python3"]
+CMD ["-m", "pytest"]

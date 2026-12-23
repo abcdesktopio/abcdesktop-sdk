@@ -1,0 +1,65 @@
+{
+  "rollOutCiliumPods": true,
+  "prometheus": {
+    "enabled": true,
+    "serviceMonitor": {
+      "enabled": true
+    }
+  },
+  "dashboards": {
+    "enabled": true
+  },
+  "operator": {
+    "prometheus": {
+      "enabled": true,
+      "serviceMonitor": {
+        "enabled": true
+      }
+    },
+    "dashboards": {
+      "enabled": true
+    }
+  },
+  "envoy": {
+    "prometheus": {
+      "enabled": true,
+      "serviceMonitor": {
+        "enabled": true
+      }
+    }
+  },
+  "hubble": {
+    "enabled": true,
+    "tls": {
+      "enabled": true
+    },
+    "relay": {
+      "enabled": true,
+      "service": {
+        "type": "ClusterIP"
+      },
+      "prometheus": {
+        "enabled": true,
+        "serviceMonitor": {
+          "enabled": true
+        }
+      }
+    },
+    "ui": {
+      "enabled": true,
+      "service": {
+        "type": "ClusterIP"
+      }
+    },
+    "metrics": {
+      "enabled": ["dns", "drop", "tcp", "flow", "icmp", "httpV2"],
+      "enableOpenMetrics": true,
+      "serviceMonitor": {
+        "enabled": true
+      },
+      "dashboards": {
+        "enabled": true
+      }
+    }
+  }
+}

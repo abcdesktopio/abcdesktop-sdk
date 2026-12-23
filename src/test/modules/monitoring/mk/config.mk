@@ -1,0 +1,5 @@
+ifeq ($(origin MONITORING_TEST_CONFIG_MK), undefined)
+MONITORING_TEST_CONFIG_MK := 1
+MONITORING_BATS_IMAGE ?= $(BATS_TEST_IMAGE)
+MONITORING_BATS_ALLURE_REPORT_DIR ?= $(RUN_DIR)/target/test/monitoring/allure/bats
+endif

@@ -1,0 +1,13 @@
+ifeq ($(origin METRICS_SERVER_CONFIG_MK), undefined)
+METRICS_SERVER_CONFIG_MK := 1
+
+METRICS_SERVER_VERSION ?= 3.14.0
+METRICS_SERVER_RELEASE ?= metrics-server
+METRICS_SERVER_NAMESPACE ?= kube-system
+METRICS_SERVER_TIMEOUT ?= 5m
+METRICS_SERVER_SCRIPT := $(RUN_DIR)/src/main/modules/metrics-server/scripts/metrics-server.sh
+METRICS_SERVER_VALUES := $(RUN_DIR)/src/main/modules/metrics-server/resources/values.yaml
+export METRICS_SERVER_VERSION METRICS_SERVER_RELEASE METRICS_SERVER_NAMESPACE
+export METRICS_SERVER_TIMEOUT METRICS_SERVER_VALUES
+
+endif

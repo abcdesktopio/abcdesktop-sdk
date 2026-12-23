@@ -1,0 +1,52 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Node.js utility runtime
+# -----------------------------------------------------------------------------
+# Description : provides a generic, digest-pinned Node.js runner. No project
+#               scripts, data or additional npm packages are copied into it.
+#               npm and npx are deliberately excluded from this runtime.
+#
+# Usage (from the project root) :
+#   Build   : docker build -t node-tools \
+#               -f src/main/modules/util/docker/Dockerfile.node src/main/modules/util/docker
+#   Run     : docker run --rm --network none --user "$(id -u):$(id -g)" \
+#               -v "$PWD:/workspace:ro" -w /workspace node-tools ./script.mjs
+#   Version : docker run --rm node-tools
+#
+# Build arguments (overridable with --build-arg) :
+#   NODE_BASE_IMAGE  Node image reference, defaulting to the digest below.
+#   NODE_VERSION     expected runtime version (default 22.24.0).
+#
+# Runtime contract :
+#   ENTRYPOINT is node; arguments replace the default --version command.
+#   The caller supplies scripts, data, working directory and writable outputs.
+#   The base image's user is inherited; --user selects the execution identity.
+#
+# Version bump :
+#   Update NODE_BASE_IMAGE and NODE_VERSION together. The build fails if
+#   node --version does not match the declared version.
+#   Alpine packages are refreshed within their release branch. Other base
+#   distributions remain responsible for their own system package updates.
+#
+# Integration : src/main/modules/util/mk/ configures this image for utility commands.
+# =============================================================================
+
+# ---- Pinned runtime ----------------------------------------------------------
+ARG NODE_BASE_IMAGE=node:22.24.0-alpine3.25@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
+FROM ${NODE_BASE_IMAGE}
+
+ARG NODE_VERSION=22.24.0
+LABEL org.opencontainers.image.title="Node.js utility runtime" \
+      org.opencontainers.image.description="Version-pinned Node.js runner" \
+      org.opencontainers.image.version="${NODE_VERSION}"
+
+# Reject a version label that disagrees with the selected image.
+RUN test "$(node --version)" = "v${NODE_VERSION}" \
+    && if command -v apk >/dev/null 2>&1; then apk upgrade --no-cache; \
+       else printf '%s\n' 'Non-Alpine base: no Alpine package upgrade applied.'; fi \
+    && rm -rf /usr/local/lib/node_modules/npm \
+    && rm -f /usr/local/bin/npm /usr/local/bin/npx
+
+# ---- CLI contract ------------------------------------------------------------
+ENTRYPOINT ["node"]
+CMD ["--version"]

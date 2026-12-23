@@ -1,0 +1,6 @@
+nav:
+  - Overview: index.md
+  - Architecture: architecture.md
+  - Tests and reports: tests.md
+  - Pytest: pytest.md
+  - Bats: bats.md

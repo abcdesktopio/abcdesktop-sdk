@@ -1,0 +1,5 @@
+ifeq ($(origin ABCDESKTOP_TEST_CONFIG_MK), undefined)
+ABCDESKTOP_TEST_CONFIG_MK := 1
+ABCDESKTOP_BATS_IMAGE ?= $(BATS_TEST_IMAGE)
+ABCDESKTOP_BATS_ALLURE_REPORT_DIR ?= $(RUN_DIR)/target/test/abcdesktop/allure/bats
+endif

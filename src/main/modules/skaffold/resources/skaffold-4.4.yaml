@@ -1,0 +1,53 @@
+apiVersion: skaffold/v4beta11
+kind: Config
+metadata:
+  name: skaffold-abcdesktop
+build:
+  local:
+    useDockerCLI: true
+    useBuildkit: true
+    push: true
+  tagPolicy:
+    customTemplate:
+      template: "4.4.alpine_latest"
+  artifacts:
+    - image: localhost:5000/ghcr.io/abcdesktopio/pyos
+      context: ../pyos-4.4
+      docker:
+        dockerfile: Dockerfile.alpine
+      sync:
+        manual:
+          - src: "**/*.py"
+            dest: /var/pyos
+portForward:
+  - resourceType: service
+    resourceName: http-router
+    port: 80
+    localPort: 30443
+  - resourceType: service
+    resourceName: mongodb
+    port: 27017
+    localPort: 27017
+profiles:
+  - name: conf
+    manifests:
+      rawYaml:
+        - ../conf/kubernetes/abcdesktop-4.4-dev.yaml
+    deploy:
+      kubectl:
+        hooks:
+          before:
+            - host:
+                command:
+                  - bash
+                  - src/main/modules/skaffold/skaffold-prepare.sh
+                  - ../conf/reference/od.config.4.4
+  - name: helm
+    deploy:
+      helm:
+        releases:
+          - name: abcdesktop
+            chartPath: ../helm-4.4/charts/abcdesktop
+            createNamespace: true
+            setFiles:
+              od_config: ../conf/reference/od.config.4.4

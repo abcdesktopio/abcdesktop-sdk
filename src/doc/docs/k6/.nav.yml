@@ -1,0 +1,7 @@
+nav:
+  - Overview: index.md
+  - Configuration: configuration.md
+  - Architecture: architecture.md
+  - Monitoring: monitoring.md
+  - Results and troubleshooting: results.md
+  - Tests and reports: tests.md

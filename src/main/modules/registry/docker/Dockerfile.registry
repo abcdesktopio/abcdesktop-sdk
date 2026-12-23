@@ -1,0 +1,46 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Local Docker registry runtime
+# -----------------------------------------------------------------------------
+# Description : updates the upstream Alpine packages and runs registry as an
+#               unprivileged user. The upstream registry binary is not rebuilt.
+#
+# Usage (from the project root) :
+#   Build : make registry-build
+#   Run   : make registry-install
+#
+# Build arguments :
+#   REGISTRY_BASE_IMAGE  upstream Alpine registry image (default registry:3.1.5)
+#   REGISTRY_VERSION     version recorded in image metadata (default 3.1.5)
+#   REGISTRY_UID         runtime user ID (default 10001)
+#   REGISTRY_GID         runtime group ID (default 10001)
+#
+# Runtime contract :
+#   Listens on port 5000. /var/lib/registry must be writable by the runtime
+#   user. Existing volumes are not automatically chowned.
+# =============================================================================
+
+# ---- Pinned base -------------------------------------------------------------
+ARG REGISTRY_BASE_IMAGE=registry:3.1.5
+FROM ${REGISTRY_BASE_IMAGE}
+
+# ---- Runtime identity --------------------------------------------------------
+ARG REGISTRY_VERSION=3.1.5
+ARG REGISTRY_UID=10001
+ARG REGISTRY_GID=10001
+LABEL org.opencontainers.image.title="local registry" \
+      org.opencontainers.image.description="Unprivileged local Docker registry" \
+      org.opencontainers.image.version="${REGISTRY_VERSION}"
+
+RUN apk upgrade --no-cache \
+    && addgroup -S -g "${REGISTRY_GID}" registry \
+    && adduser -S -D -H -u "${REGISTRY_UID}" -G registry registry \
+    && mkdir -p /var/lib/registry \
+    && chown registry:registry /var/lib/registry
+
+# ---- Runtime -----------------------------------------------------------------
+WORKDIR /
+USER registry:registry
+EXPOSE 5000
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["/etc/distribution/config.yml"]

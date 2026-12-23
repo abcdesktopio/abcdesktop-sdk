@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Generic Skaffold development runtime
+# -----------------------------------------------------------------------------
+# Description : provides the official Skaffold image without local package
+#               upgrades, tool rebuilds or additional runtime files.
+#
+# Usage (from the project root) :
+#   Build : make skaffold-image
+#           docker build --pull --build-arg SKAFFOLD_VERSION=v2.26.0 \
+#             -t skaffold-runtime:v2.26.0 \
+#             -f src/main/modules/skaffold/docker/Dockerfile.skaffold src/main/modules/skaffold
+#   Run   : docker run --rm --entrypoint skaffold skaffold-runtime:v2.26.0 version
+#
+# Build arguments :
+#   SKAFFOLD_VERSION  official Skaffold image version (default v2.26.0)
+#
+# Runtime contract :
+#   Configurations, sources, kubeconfig and Docker access are supplied by the
+#   caller. Upstream binaries, user, working directory and defaults are inherited.
+#   The caller selects --entrypoint skaffold; the upstream default is Bash.
+#   CVE mitigation is not performed by this Dockerfile.
+# =============================================================================
+
+# ---- Versioned official base -------------------------------------------------
+ARG SKAFFOLD_VERSION=v2.26.0
+FROM gcr.io/k8s-skaffold/skaffold:${SKAFFOLD_VERSION}
+
+# ---- Image metadata ----------------------------------------------------------
+ARG SKAFFOLD_VERSION
+LABEL org.opencontainers.image.title="Skaffold development runtime" \
+      org.opencontainers.image.description="Official Skaffold runtime without local package or binary modifications" \
+      org.opencontainers.image.version="${SKAFFOLD_VERSION}"

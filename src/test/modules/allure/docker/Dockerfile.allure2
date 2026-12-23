@@ -1,0 +1,83 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Allure Report 2 renderer (Java CLI)
+# -----------------------------------------------------------------------------
+# Description : reads a standard Allure results directory (allure-results/,
+#               e.g. written by the allure-playwright reporter) and generates
+#               a static HTML report. Fully self-contained: no other tool of
+#               this repository is required to build, run or upgrade it.
+#
+# Usage :
+#   Build   : docker build -t allure2 -f Dockerfile.allure2 .
+#   Render  : cd <dir containing allure-results/>
+#             docker run --rm -v "$PWD:/allure" allure2
+#             # to control the owner of the written files:
+#             docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/allure" allure2
+#   Version : docker run --rm --entrypoint allure allure2 --version
+#
+# Build arguments (all defaulted, all overridable with --build-arg) :
+#   ALLURE_VERSION  pinned CLI version                  (default 2.46.2)
+#   ALLURE_SHA256   release archive fingerprint         (required on version bump)
+#   ALLURE_UID      uid of the dedicated `allure` user  (default 1000)
+#   ALLURE_GID      gid of the dedicated `allure` group (default 1000)
+#
+# Runtime contract :
+#   Mount the working directory at /allure. Reads /allure/allure-results,
+#   writes /allure/allure2-report; any argument after the image name replaces
+#   the default CMD. `--user` overrides the baked-in user.
+#
+# Version bump (breaking change if forgotten) :
+#   ALLURE_SHA256 must match the archive or the build FAILS (verified). This
+#   trust-once pinning prevents later rebuilds from silently drifting (mirror
+#   swap, tampering):
+#   curl -fsSL https://github.com/allure-framework/allure2/releases/download/<V>/allure-<V>.tgz | sha256sum
+#
+# Integration : the test Make module builds this image when needed.
+# =============================================================================
+
+# ---- Base -------------------------------------------------------------------
+# JRE only: the CLI is Java, no compiler needed.
+FROM eclipse-temurin:21-jre-alpine
+
+# Patch the OS layer at build time: published base images lag behind the
+# Alpine repositories, so `--pull` alone does NOT clear the base CVEs (measured
+# with trivy: busybox, openssl, libexpat, zlib all had fixes available in the
+# repos but missing from the base). Verified by `docker run --rm --entrypoint
+# sh <base> -c 'apk update && apk version -l "<"'` — if that prints nothing,
+# this line is a no-op for the current base digest.
+RUN apk upgrade --no-cache
+
+# ---- Pinned inputs ----------------------------------------------------------
+ARG ALLURE_VERSION=2.46.2
+ARG ALLURE_SHA256=83021e2c02e9a3487df249ef7bbf51c1b9f23b722bd288c6d1785609303e0df8
+ARG ALLURE_UID=1000
+ARG ALLURE_GID=1000
+LABEL org.opencontainers.image.title="Allure Report 2 renderer" \
+      org.opencontainers.image.description="Renders an allure-results directory into a static Allure 2 HTML report" \
+      org.opencontainers.image.version="${ALLURE_VERSION}"
+
+# ---- Install the CLI ---------------------------------------------------------
+# busybox wget, not curl: no extra package, no curl binary in the final layer.
+# The archive is removed in the same layer it is unpacked in.
+RUN wget -qO /tmp/allure.tgz \
+      "https://github.com/allure-framework/allure2/releases/download/${ALLURE_VERSION}/allure-${ALLURE_VERSION}.tgz" \
+ && echo "${ALLURE_SHA256}  /tmp/allure.tgz" | sha256sum -c - \
+ && tar -xzf /tmp/allure.tgz -C /opt \
+ && ln -s "/opt/allure-${ALLURE_VERSION}/bin/allure" /usr/local/bin/allure \
+ && rm /tmp/allure.tgz
+
+# ---- Non-root runtime user ----------------------------------------------------
+# Runs as the dedicated `allure` user, never root. Defaults UID/GID 1000: on a
+# host whose user is 1000, a plain `docker run` (no --user) can already write
+# through the mount; consumers pass their own identity either at build time
+# (--build-arg ALLURE_UID/GID) or at run time (--user, which wins).
+RUN addgroup -g ${ALLURE_GID} -S allure \
+ && adduser -u ${ALLURE_UID} -G allure -S -D -h /allure -s /sbin/nologin allure
+
+# ---- Runtime -------------------------------------------------------------------
+WORKDIR /allure
+RUN chown allure:allure /allure
+USER allure
+ENV HOME=/allure
+ENTRYPOINT ["allure"]
+CMD ["generate", "--clean", "/allure/allure-results", "-o", "/allure/allure2-report"]

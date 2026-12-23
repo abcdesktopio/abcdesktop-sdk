@@ -1,0 +1,14 @@
+# Use the PodCIDRs allocated by Kind and keep its existing kube-proxy.
+ipam:
+  mode: kubernetes
+kubeProxyReplacement: false
+image:
+  pullPolicy: IfNotPresent
+operator:
+  replicas: 2
+
+# Observability is enabled separately, after Prometheus CRDs are installed.
+hubble:
+  enabled: false
+prometheus:
+  enabled: false

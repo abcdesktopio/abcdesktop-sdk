@@ -1,0 +1,5 @@
+ifeq ($(origin METRICS_SERVER_TEST_CONFIG_MK), undefined)
+METRICS_SERVER_TEST_CONFIG_MK := 1
+METRICS_SERVER_BATS_IMAGE ?= $(BATS_TEST_IMAGE)
+METRICS_SERVER_BATS_ALLURE_REPORT_DIR ?= $(RUN_DIR)/target/test/metrics-server/allure/bats
+endif

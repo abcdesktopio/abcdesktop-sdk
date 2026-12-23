@@ -1,0 +1,25 @@
+apiService:
+  insecureSkipTLSVerify: false
+tls:
+  type: helm
+
+# Kind's serving certificates identify kubelets by DNS name, not InternalIP.
+# Host networking uses the node's Docker DNS; 10260 avoids kubelet's own port.
+hostNetwork:
+  enabled: true
+containerPort: 10260
+defaultArgs:
+  - --cert-dir=/tmp
+  - --kubelet-preferred-address-types=Hostname
+  - --kubelet-use-node-status-port
+  - --metric-resolution=15s
+args:
+  - --kubelet-certificate-authority=/etc/kubelet-trust/ca.crt
+extraVolumeMounts:
+  - name: kubelet-trust
+    mountPath: /etc/kubelet-trust
+    readOnly: true
+extraVolumes:
+  - name: kubelet-trust
+    configMap:
+      name: metrics-server-kubelets

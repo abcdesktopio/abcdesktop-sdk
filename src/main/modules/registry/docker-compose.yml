@@ -1,0 +1,43 @@
+services:
+  registry:
+    image: ${REGISTRY_IMAGE}
+    build:
+      context: ./docker
+      dockerfile: Dockerfile.registry
+      args:
+        REGISTRY_BASE_IMAGE: ${REGISTRY_BASE_IMAGE}
+        REGISTRY_VERSION: ${REGISTRY_VERSION}
+        REGISTRY_UID: ${REGISTRY_UID}
+        REGISTRY_GID: ${REGISTRY_GID}
+    container_name: ${REGISTRY_CONTAINER}
+    restart: unless-stopped
+    ports:
+      - "${REGISTRY_BIND}:${REGISTRY_PORT}:5000"
+    environment:
+      OTEL_TRACES_EXPORTER: "none"
+    volumes:
+      - registry-data:/var/lib/registry
+
+  registry-ui:
+    image: ${REGISTRY_UI_IMAGE}
+    build:
+      context: ./docker
+      dockerfile: Dockerfile.registry-ui
+      args:
+        REGISTRY_UI_BASE_IMAGE: ${REGISTRY_UI_BASE_IMAGE}
+        REGISTRY_UI_VERSION: ${REGISTRY_UI_VERSION}
+    container_name: ${REGISTRY_UI_CONTAINER}
+    restart: unless-stopped
+    ports:
+      - "${REGISTRY_UI_BIND}:${REGISTRY_UI_PORT}:8080"
+    environment:
+      SINGLE_REGISTRY: "true"
+      REGISTRY_TITLE: "Registry Local"
+      DELETE_IMAGES: "false"
+      NGINX_PROXY_PASS_URL: http://registry:5000
+    depends_on:
+      - registry
+
+volumes:
+  registry-data:
+    name: ${REGISTRY_VOLUME}

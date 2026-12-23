@@ -1,0 +1,42 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Generic Zensical documentation runtime
+# -----------------------------------------------------------------------------
+# Description : provides a version-pinned Zensical documentation runner.
+#
+# Usage :
+#   Build : docker build -t zensical-runtime:local \
+#             -f src/doc/docker/Dockerfile.zensical src/doc/docker
+#   Run   : docker run --rm zensical-runtime:local --version
+#
+# Build arguments :
+#   ZENSICAL_VERSION  official Zensical image version (default 0.1.2)
+#   DOCS_UID          runtime user id (default 1000)
+#   DOCS_GID          runtime group id (default 1000)
+#
+# Runtime contract :
+#   The caller supplies the MkDocs configuration and documentation sources.
+#   The image runs as a non-root user by default.
+#   The official image's entrypoint and default command are preserved.
+# =============================================================================
+
+# ---- Pinned base -------------------------------------------------------------
+ARG ZENSICAL_VERSION=0.1.2
+FROM docker.io/zensical/zensical:${ZENSICAL_VERSION}
+
+# ---- Image metadata ----------------------------------------------------------
+ARG ZENSICAL_VERSION
+LABEL org.opencontainers.image.title="Zensical documentation runtime" \
+      org.opencontainers.image.description="Version-pinned Zensical runner" \
+      org.opencontainers.image.version="${ZENSICAL_VERSION}"
+
+# ---- Runtime identity --------------------------------------------------------
+ARG DOCS_UID=1000
+ARG DOCS_GID=1000
+RUN addgroup -g "${DOCS_GID}" docs \
+ && adduser -D -u "${DOCS_UID}" -G docs -s /sbin/nologin docs \
+ && chown docs:docs /docs
+
+# ---- Runtime -----------------------------------------------------------------
+WORKDIR /docs
+USER ${DOCS_UID}:${DOCS_GID}

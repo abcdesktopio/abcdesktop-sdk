@@ -1,0 +1,8 @@
+{
+  "name": "abcdesktop-sdk-k6-tests",
+  "version": "1.0.0",
+  "private": true,
+  "devDependencies": {
+    "allure-node-test": "3.16.0"
+  }
+}

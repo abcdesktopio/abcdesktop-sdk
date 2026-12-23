@@ -1,0 +1,15 @@
+site_name: abcdesktop-sdk
+site_dir: site
+theme:
+  name: material
+
+plugins:
+  - search
+  - awesome-nav
+
+markdown_extensions:
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format

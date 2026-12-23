@@ -1,0 +1,42 @@
+# Kind's default control-plane components and kube-proxy bind metrics to loopback.
+# Do not advertise unreachable scrape targets or their associated alerts.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+defaultRules:
+  rules:
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    etcd: false
+    kubeProxy: false
+
+prometheus:
+  service:
+    type: ClusterIP
+  prometheusSpec:
+    retention: 24h
+    enableRemoteWriteReceiver: true
+    # Discover future Cilium ServiceMonitors without changing the stack release.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelector: {}
+    serviceMonitorNamespaceSelector: {}
+    podMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelector: {}
+    podMonitorNamespaceSelector: {}
+
+grafana:
+  service:
+    type: ClusterIP
+  persistence:
+    enabled: false
+  # The chart generates the admin password; never store it in these values.
+
+alertmanager:
+  service:
+    type: ClusterIP

@@ -1,0 +1,95 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Allure Report 3 renderer (Node.js CLI, no Java)
+# -----------------------------------------------------------------------------
+# Description : reads a standard Allure results directory (allure-results/,
+#               e.g. written by the allure-playwright reporter) and generates
+#               the Allure 3 report. Fully self-contained: no other tool of
+#               this repository is required to build, run or upgrade it.
+#
+# Usage :
+#   Build   : docker build -t allure3 -f Dockerfile.allure3 .
+#   Render  : cd <dir containing allure-results/>
+#             docker run --rm -v "$PWD:/allure" allure3
+#             # to control the owner of the written files:
+#             docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/allure" allure3
+#   Version : docker run --rm --entrypoint allure allure3 --version
+#
+# Build arguments (all defaulted, all overridable with --build-arg) :
+#   ALLURE_VERSION  pinned CLI version                  (default 3.33.0)
+#   NPM_VERSION     npm used to install it (builder stage only; no npm ships
+#                   in the final image)            (default 12.2.3)
+#   ALLURE_UID      uid of the dedicated `allure` user  (default 1000)
+#   ALLURE_GID      gid of the dedicated `allure` group (default 1000)
+#   No sha256 argument: npm verifies each tarball's sha512 against the
+#   registry on every install.
+#
+# Runtime contract :
+#   Mount the working directory at /allure. Reads /allure/allure-results,
+#   writes /allure/allure3-report; any argument after the image name replaces
+#   the default CMD. An optional allurerc.mjs (history, plugins, title) is
+#   read from the working directory: mount it into /allure to use one.
+#   `--user` overrides the baked-in user.
+#
+# Why not tobix/allure-cli : it publishes no version tags (only :3, :2,
+#   latest) and its 3.x entrypoint wrapper returns "Command not found".
+#
+# Integration : the test Make module builds this image when needed.
+# =============================================================================
+
+# ---- Builder ------------------------------------------------------------------
+# npm only lives here: the pinned npm replaces the one shipped by the base
+# (10.9.9, with vulnerable bundled dependencies) to install the CLI. The
+# builder stage never reaches the final image.
+FROM node:22-alpine AS build
+ARG ALLURE_VERSION
+ARG NPM_VERSION
+RUN npm install -g --no-fund --no-audit "npm@${NPM_VERSION}" \
+ && npm install -g --no-fund --no-audit "allure@${ALLURE_VERSION}" \
+ && npm cache clean --force
+
+# ---- Base -------------------------------------------------------------------
+# allure@3 requires Node >= 22.18 (engines field); Playwright's own image ships
+# Node 26, so reporter and renderer agree on the runtime family.
+FROM node:22-alpine
+
+# ---- Pinned inputs ----------------------------------------------------------
+ARG ALLURE_VERSION=3.33.0
+ARG ALLURE_UID=1000
+ARG ALLURE_GID=1000
+LABEL org.opencontainers.image.title="Allure Report 3 renderer" \
+      org.opencontainers.image.description="Renders an allure-results directory into an Allure 3 report" \
+      org.opencontainers.image.version="${ALLURE_VERSION}"
+
+# ---- Install the CLI ---------------------------------------------------------
+# Only the CLI's own tree is copied; npm — the base's and the builder's — is
+# deliberately absent from the final image. npm bundles dependencies (tar
+# 7.5.22: 21 HIGH CVEs trivy-measured) that npm itself cannot fix while it
+# pins them; the `allure` CLI never calls npm at runtime (verified by
+# rendering a report from this stage). The bin symlink is recreated because
+# npm creates it outside /usr/local/lib/node_modules/allure.
+COPY --from=build /usr/local/lib/node_modules/allure /usr/local/lib/node_modules/allure
+RUN rm -rf /usr/local/lib/node_modules/npm \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/npm.cmd \
+           /usr/local/bin/npx.cmd /usr/local/bin/npm.ps1 /usr/local/bin/npx.ps1 \
+ && ln -s ../lib/node_modules/allure/cli.js /usr/local/bin/allure
+
+# ---- Non-root runtime user ----------------------------------------------------
+# Runs as the dedicated `allure` user, never root. The base image ships a
+# `node` user squatting UID 1000: nothing here needs it, and `allure` must be
+# free to take the requested UID (measured: adduser fails with "uid '1000' in
+# use" otherwise). Defaults UID/GID 1000; consumers pass their own identity
+# either at build time (--build-arg ALLURE_UID/GID) or at run time (--user,
+# which wins).
+RUN deluser node 2>/dev/null || true; \
+    delgroup node 2>/dev/null || true; \
+    addgroup -g ${ALLURE_GID} -S allure && \
+    adduser -u ${ALLURE_UID} -G allure -S -D -h /allure -s /sbin/nologin allure
+
+# ---- Runtime -------------------------------------------------------------------
+WORKDIR /allure
+RUN chown allure:allure /allure
+USER allure
+ENV HOME=/allure
+ENTRYPOINT ["allure"]
+CMD ["generate", "--clean", "/allure/allure-results", "-o", "/allure/allure3-report"]

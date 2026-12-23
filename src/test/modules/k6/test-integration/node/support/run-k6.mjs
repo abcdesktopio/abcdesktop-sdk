@@ -1,0 +1,12 @@
+import { spawn } from 'node:child_process';
+
+export function runK6(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('k6', args);
+    let output = '';
+    child.stdout.on('data', (data) => { output += data; });
+    child.stderr.on('data', (data) => { output += data; });
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, output }));
+  });
+}

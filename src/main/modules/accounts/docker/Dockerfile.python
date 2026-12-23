@@ -1,0 +1,51 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Generic Python utility runtime
+# -----------------------------------------------------------------------------
+# Description : provides a pinned Python runtime with dependencies from the
+#               selected subproject's requirements.txt.
+#
+# Usage :
+#   Build : docker build --pull -t accounts-python:3.15.3 \
+#             -f src/main/modules/accounts/docker/Dockerfile.python src/main/modules/accounts
+#   Run   : docker run --rm accounts-python:3.15.3 --version
+#
+# Build arguments :
+#   PYTHON_VERSION  pinned official Python image version (default 3.15.3)
+#   PYTHON_UID      default non-root runtime user id (default 1000)
+#   PYTHON_GID      default non-root runtime group id (default 1000)
+#
+# Runtime contract :
+#   The build context must contain requirements.txt. Application sources and
+#   data are supplied by the caller at runtime and are not copied into the image.
+# =============================================================================
+
+# ---- Pinned base -------------------------------------------------------------
+ARG PYTHON_VERSION=3.15.3
+FROM docker.io/library/python:${PYTHON_VERSION}-slim-bookworm
+
+# ---- Runtime identity --------------------------------------------------------
+ARG PYTHON_VERSION
+ARG PYTHON_UID=1000
+ARG PYTHON_GID=1000
+LABEL org.opencontainers.image.title="Python utility runtime" \
+      org.opencontainers.image.description="Python runtime with subproject dependencies" \
+      org.opencontainers.image.version="${PYTHON_VERSION}"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+COPY requirements.txt /tmp/requirements.txt
+RUN python -m pip install --no-cache-dir -r /tmp/requirements.txt \
+ && rm /tmp/requirements.txt
+
+RUN groupadd --gid "${PYTHON_GID}" python \
+ && useradd --uid "${PYTHON_UID}" --gid python --create-home \
+      --shell /usr/sbin/nologin python \
+ && mkdir -p /output
+
+# ---- Runtime -----------------------------------------------------------------
+WORKDIR /workspace
+USER python
+ENTRYPOINT ["python3"]
+CMD ["--version"]

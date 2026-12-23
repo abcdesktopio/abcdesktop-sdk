@@ -1,0 +1,21 @@
+nav:
+  - Home: index.md
+  - Prepare and install the environment:
+      - Registry: registry
+      - Cluster: cluster
+      - Kind: kind
+      - Cilium / Hubble: cilium
+      - Metrics Server: metrics-server
+      - Monitoring: monitoring
+  - Deploy and develop ABCDesktop:
+      - ABCDesktop: abcdesktop
+      - Skaffold: skaffold
+  - Test and analyze:
+      - Accounts: accounts
+      - E2E / BDD: e2e
+      - k6: k6
+      - Bats: bats
+      - Audit: audit
+  - Tools and documentation:
+      - Util: util
+      - Docs: docs

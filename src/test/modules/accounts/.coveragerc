@@ -1,0 +1,4 @@
+[run]
+patch = subprocess
+# The pytest process does not import the generator; its subprocesses execute it.
+disable_warnings = no-data-collected

@@ -1,0 +1,4 @@
+/target/
+/vault/
+/trash/
+**/node_modules/

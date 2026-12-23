@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Audit des modules</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <header>
+    <div><span class="eyebrow">ABCDESKTOP</span><h1>Audit des modules</h1></div>
+    <div id="summary" class="summary" aria-live="polite">Chargement…</div>
+  </header>
+  <div class="layout">
+    <nav aria-label="Modules et rapports">
+      <div class="nav-heading">Modules et rapports</div>
+      <div id="navigation"></div>
+    </nav>
+    <main>
+      <div class="toolbar">
+        <div>
+          <div class="eyebrow">RAPPORT SÉLECTIONNÉ</div>
+          <h2 id="report-title">Bienvenue</h2>
+        </div>
+        <a id="open-report" target="_blank" rel="noopener noreferrer" hidden>Ouvrir ↗</a>
+      </div>
+      <div id="welcome" class="welcome">
+        <h3>Explorez les résultats</h3>
+        <p>Sélectionnez un rapport dans l’arbre pour l’afficher ici.</p>
+        <p>Les rapports sont consultés directement dans leurs emplacements d’origine.</p>
+      </div>
+      <iframe id="report" title="Rapport sélectionné" sandbox="allow-scripts allow-same-origin allow-downloads" hidden></iframe>
+      <p id="error" class="error" role="alert" hidden></p>
+    </main>
+  </div>
+</body>
+</html>

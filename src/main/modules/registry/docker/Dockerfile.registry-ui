@@ -1,0 +1,42 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Local Docker registry UI runtime
+# -----------------------------------------------------------------------------
+# Description : updates the upstream Alpine packages and runs the existing UI
+#               entrypoint and nginx under the upstream unprivileged user.
+#
+# Usage (from the project root) :
+#   Build : make registry-build
+#   Run   : make registry-install
+#
+# Build arguments :
+#   REGISTRY_UI_BASE_IMAGE  upstream Alpine UI image (default 2.6.0)
+#   REGISTRY_UI_VERSION     version recorded in image metadata (default 2.6.0)
+#
+# Runtime contract :
+#   The upstream entrypoint renders its configuration at startup; its nginx
+#   account needs writable configuration and HTML directories. It serves port
+#   8080 as a non-root user and proxies the registry configured by the caller.
+# =============================================================================
+
+# ---- Pinned base -------------------------------------------------------------
+ARG REGISTRY_UI_BASE_IMAGE=joxit/docker-registry-ui:2.6.0
+FROM ${REGISTRY_UI_BASE_IMAGE}
+
+# ---- Runtime identity --------------------------------------------------------
+ARG REGISTRY_UI_VERSION=2.6.0
+LABEL org.opencontainers.image.title="local registry UI" \
+      org.opencontainers.image.description="Unprivileged local Docker registry UI" \
+      org.opencontainers.image.version="${REGISTRY_UI_VERSION}"
+
+RUN apk upgrade --no-cache \
+    && chown -R nginx:nginx /etc/nginx /usr/share/nginx/html /var/cache/nginx /var/log/nginx
+
+ENV NGINX_LISTEN_PORT=8080
+
+# ---- Runtime -----------------------------------------------------------------
+WORKDIR /usr/share/nginx/html
+USER nginx:nginx
+EXPOSE 8080
+ENTRYPOINT ["/docker-entrypoint.sh"]
+CMD ["nginx", "-g", "daemon off;"]

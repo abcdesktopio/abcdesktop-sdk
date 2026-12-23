@@ -1,0 +1,26 @@
+apiVersion: skaffold/v4beta11
+kind: Config
+metadata:
+  name: skaffold-http-proof
+build:
+  local:
+    useDockerCLI: true
+    useBuildkit: true
+    push: true
+  tagPolicy:
+    customTemplate:
+      template: proof
+  artifacts:
+    - image: "@IMAGE@"
+      context: app
+      docker:
+        dockerfile: Dockerfile
+        buildArgs:
+          VALIDATION_ID: "@RUN_ID@"
+profiles:
+  - name: conf
+    manifests:
+      rawYaml:
+        - deployment.yaml
+    deploy:
+      kubectl: {}
