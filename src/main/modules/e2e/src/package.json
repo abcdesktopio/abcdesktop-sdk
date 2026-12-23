@@ -11,7 +11,7 @@
   "devDependencies": {
     "@playwright/test": "1.65.2",
     "allure-playwright": "3.16.0",
-    "csv-parse": "6.1.0",
+    "csv-parse": "7.0.2",
     "playwright-bdd": "9.2.1"
   }
 }
