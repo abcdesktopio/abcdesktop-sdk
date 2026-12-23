@@ -10,18 +10,18 @@
 #   Run   : docker run --rm zensical-runtime:local --version
 #
 # Build arguments :
-#   ZENSICAL_VERSION  official Zensical image version (default 0.1.2)
+#   ZENSICAL_VERSION  official Zensical image version (default 0.1.7)
 #   DOCS_UID          runtime user id (default 1000)
 #   DOCS_GID          runtime group id (default 1000)
 #
 # Runtime contract :
-#   The caller supplies the MkDocs configuration and documentation sources.
+#   The caller supplies the Zensical configuration and documentation sources.
 #   The image runs as a non-root user by default.
 #   The official image's entrypoint and default command are preserved.
 # =============================================================================
 
 # ---- Pinned base -------------------------------------------------------------
-ARG ZENSICAL_VERSION=0.1.2
+ARG ZENSICAL_VERSION=0.1.7
 FROM docker.io/zensical/zensical:${ZENSICAL_VERSION}
 
 # ---- Image metadata ----------------------------------------------------------
@@ -29,6 +29,14 @@ ARG ZENSICAL_VERSION
 LABEL org.opencontainers.image.title="Zensical documentation runtime" \
       org.opencontainers.image.description="Version-pinned Zensical runner" \
       org.opencontainers.image.version="${ZENSICAL_VERSION}"
+
+# CVE-2026-124747: Require Alpine BusyBox packages version 1.37.0-r34 or later.
+# CVE-2025-47273: Remove pip and its bundled setuptools components.
+RUN apk add --no-cache --upgrade \
+    'busybox>=1.37.0-r34' \
+    'busybox-binsh>=1.37.0-r34' \
+    'ssl_client>=1.37.0-r34' \
+ && python -m pip uninstall --yes --root-user-action=ignore pip
 
 # ---- Runtime identity --------------------------------------------------------
 ARG DOCS_UID=1000

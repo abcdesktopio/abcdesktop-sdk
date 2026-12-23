@@ -19,6 +19,8 @@ The image definitions are `src/doc/docker/Dockerfile.zensical` and
 `src/doc/docker/Dockerfile.mkdocs`. Their versions can be selected with
 `ZENSICAL_VERSION`, `MKDOCS_MATERIAL_VERSION`, and
 `MKDOCS_AWESOME_NAV_VERSION`. The Make targets are defined in `src/doc/mk/`.
+Both runtimes remove pip during the image build; it is not available for
+installing Python packages in the running containers.
 
 The build runs with strict validation and no container network. The preview
 runs in a separate terminal. Both mount the configuration and sources

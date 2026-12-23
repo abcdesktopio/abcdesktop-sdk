@@ -10,7 +10,7 @@
 #   Run   : docker run --rm mkdocs-runtime:local --version
 #
 # Build arguments :
-#   MKDOCS_MATERIAL_VERSION     MkDocs Material image version (default 9.8.2)
+#   MKDOCS_MATERIAL_VERSION     MkDocs Material image version (default 9.8.3)
 #   MKDOCS_AWESOME_NAV_VERSION  awesome-nav plugin version (default 3.3.0)
 #   DOCS_UID                    runtime user id (default 1000)
 #   DOCS_GID                    runtime group id (default 1000)
@@ -22,7 +22,7 @@
 # =============================================================================
 
 # ---- Pinned base -------------------------------------------------------------
-ARG MKDOCS_MATERIAL_VERSION=9.8.2
+ARG MKDOCS_MATERIAL_VERSION=9.8.3
 FROM docker.io/squidfunk/mkdocs-material:${MKDOCS_MATERIAL_VERSION}
 
 # ---- Image metadata and dependencies -----------------------------------------
@@ -32,8 +32,10 @@ LABEL org.opencontainers.image.title="MkDocs documentation runtime" \
       org.opencontainers.image.description="MkDocs Material with awesome-nav" \
       org.opencontainers.image.version="${MKDOCS_MATERIAL_VERSION}"
 
+# CVE-2025-47273: Remove pip and its bundled setuptools components.
 RUN pip install --no-cache-dir --root-user-action=ignore \
-    "mkdocs-awesome-nav==${MKDOCS_AWESOME_NAV_VERSION}"
+    "mkdocs-awesome-nav==${MKDOCS_AWESOME_NAV_VERSION}" \
+ && python -m pip uninstall --yes --root-user-action=ignore pip
 
 # ---- Runtime identity --------------------------------------------------------
 ARG DOCS_UID=1000
