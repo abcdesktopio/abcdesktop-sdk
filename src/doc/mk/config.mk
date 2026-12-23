@@ -11,6 +11,7 @@ DOCS_SRC := $(RUN_DIR)/src/doc
 DOCS_OUT ?= $(RUN_DIR)/target/doc/$(DOCS_TOOL)
 DOCS_OUT_PATH = $(if $(filter /%,$(DOCS_OUT)),$(DOCS_OUT),$(RUN_DIR)/$(DOCS_OUT))
 DOCS_PORT ?= 8000
+DOCS_PULL ?= 0
 
 DOCS_BUILD_ARGS = $(if $(filter mkdocs,$(DOCS_TOOL)),\
 	--build-arg "MKDOCS_MATERIAL_VERSION=$(MKDOCS_MATERIAL_VERSION)" \

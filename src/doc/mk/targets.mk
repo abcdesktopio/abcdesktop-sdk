@@ -9,11 +9,16 @@ ifneq ($(words $(DOCS_TOOL)),1)
 else ifeq ($(filter zensical mkdocs,$(DOCS_TOOL)),)
 	@{ $(call log_error,"DOCS_TOOL must be zensical or mkdocs"); } >&2; exit 1
 endif
+ifneq ($(words $(DOCS_PULL)),1)
+	@{ $(call log_error,"DOCS_PULL must be 0 or 1"); } >&2; exit 1
+else ifeq ($(filter 0 1,$(DOCS_PULL)),)
+	@{ $(call log_error,"DOCS_PULL must be 0 or 1"); } >&2; exit 1
+endif
 
 .PHONY: docs-image
 docs-image: docs-check ## Build the selected documentation image
 	@$(call log_start,"Building $(DOCS_TOOL) documentation image..."); \
-	if docker build $(DOCS_BUILD_ARGS) --tag "$(DOCS_IMAGE)" \
+	if docker build $(if $(filter 1,$(DOCS_PULL)),--pull) $(DOCS_BUILD_ARGS) --tag "$(DOCS_IMAGE)" \
 		--file "$(DOCS_SRC)/docker/Dockerfile.$(DOCS_TOOL)" "$(DOCS_SRC)/docker"; then \
 		$(call log_success,"Documentation image built: $(DOCS_IMAGE)"); \
 	else \
@@ -24,7 +29,16 @@ docs-image: docs-check ## Build the selected documentation image
 
 .PHONY: docs-stage
 docs-stage: docs-check
-	@mkdir -p "$(DOCS_OUT_PATH)/.cache" "$(DOCS_OUT_PATH)/site"
+	@set -e; \
+	if [ -z "$(strip $(DOCS_OUT))" ]; then \
+		{ $(call log_error,"DOCS_OUT must not be empty or resolve to /"); } >&2; exit 1; \
+	fi; \
+	out=$$(realpath -m -- "$(DOCS_OUT_PATH)") || \
+		{ $(call log_error,"Unable to resolve DOCS_OUT"); exit 1; } >&2; \
+	if [ "$$out" = / ]; then \
+		{ $(call log_error,"DOCS_OUT must not be empty or resolve to /"); } >&2; exit 1; \
+	fi; \
+	mkdir -p "$(DOCS_OUT_PATH)/.cache" "$(DOCS_OUT_PATH)/site"
 
 .PHONY: docs-build
 docs-build: docs-image docs-stage ## Build the documentation site with strict validation
@@ -73,6 +87,17 @@ docs-serve: docs-image docs-stage ## Serve the documentation in a terminal
 		fi; \
 		sleep 1; \
 	done; \
+	if running=$$(docker inspect --format '{{.State.Running}}' "$$container" 2>/dev/null); then \
+		if [ "$$running" = true ]; then \
+			if docker stop "$$container" >/dev/null; then \
+				$(call log_info,"Stopped documentation container $$container after startup timeout"); \
+			else \
+				{ $(call log_error,"Failed to stop documentation container $$container"); } >&2; \
+			fi; \
+		fi; \
+	else \
+		{ $(call log_warn,"Could not inspect documentation container $$container; it may not have started or may have exited"); } >&2; \
+	fi; \
 	{ $(call log_error,"Documentation server did not start on port $$port; check the terminal"); } >&2; \
 	exit 1
 

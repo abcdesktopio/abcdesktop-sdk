@@ -7,6 +7,8 @@ setup() {
     export MOCK_ARGS_LOG="$BATS_TEST_TMPDIR/docker-args"
     export MOCK_TERMINAL_LOG="$BATS_TEST_TMPDIR/terminal-args"
     export MOCK_RUNNING="$BATS_TEST_TMPDIR/running"
+    export MOCK_CONTAINER_NAME="$BATS_TEST_TMPDIR/container-name"
+    export MOCK_STOPPED="$BATS_TEST_TMPDIR/stopped"
     export DISPLAY=:99
     export DOCS_OUT="$BATS_TEST_TMPDIR/output"
     docker() {
@@ -15,9 +17,22 @@ setup() {
             build) return "${MOCK_BUILD_STATUS:-0}" ;;
             run)
                 [[ "${MOCK_RUN_STATUS:-0}" == 0 ]] || return "$MOCK_RUN_STATUS"
+                local previous="" argument
+                for argument in "$@"; do
+                    if [[ "$previous" == --name ]]; then
+                        printf '%s\n' "$argument" > "$MOCK_CONTAINER_NAME"
+                    fi
+                    previous="$argument"
+                done
                 touch "$MOCK_RUNNING"
                 ;;
             inspect) [[ -f "$MOCK_RUNNING" ]] && printf 'true\n' ;;
+            stop)
+                [[ "$2" == "$(cat "$MOCK_CONTAINER_NAME")" ]] || return 2
+                [[ "${MOCK_STOP_FAIL:-0}" != 1 ]] || return 1
+                printf '%s\n' "$2" > "$MOCK_STOPPED"
+                rm -f "$MOCK_RUNNING"
+                ;;
             *) return 2 ;;
         esac
     }
@@ -102,6 +117,39 @@ setup() {
     ! grep -F -- "MKDOCS_MATERIAL_VERSION=" "$MOCK_ARGS_LOG"
 }
 
+@test "image builds optionally pull the base and reject invalid pull settings" {
+    run --separate-stderr make --no-print-directory -C "$REPO_ROOT" \
+        SHELL=/bin/bash docs-image DOCS_PULL=1
+    [ "$status" -eq 0 ]
+    grep -Fx -- "--pull" "$MOCK_ARGS_LOG"
+
+    : > "$MOCK_ARGS_LOG"
+    run --separate-stderr make --no-print-directory -C "$REPO_ROOT" \
+        SHELL=/bin/bash docs-image DOCS_PULL=0
+    [ "$status" -eq 0 ]
+    ! grep -Fx -- "--pull" "$MOCK_ARGS_LOG"
+
+    : > "$MOCK_ARGS_LOG"
+    for value in '' invalid '0 1'; do
+        run --separate-stderr make --no-print-directory -C "$REPO_ROOT" \
+            SHELL=/bin/bash docs-image DOCS_PULL="$value"
+        [ "$status" -ne 0 ]
+        [[ "$stderr" == *"DOCS_PULL must be 0 or 1"* ]]
+        [ ! -s "$MOCK_ARGS_LOG" ]
+    done
+}
+
+@test "documentation output rejects empty paths and paths resolving to root" {
+    ln -s / "$BATS_TEST_TMPDIR/root-link"
+    for path in '' ' ' / /tmp/.. "$BATS_TEST_TMPDIR/root-link"; do
+        run --separate-stderr make --no-print-directory -C "$REPO_ROOT" \
+            SHELL=/bin/bash docs-stage DOCS_OUT="$path"
+        [ "$status" -ne 0 ]
+        [[ "$stderr" == *"DOCS_OUT must not be empty or resolve to /"* ]]
+        [ ! -e "$MOCK_ARGS_LOG" ]
+    done
+}
+
 @test "server selects the first available port from DOCS_PORT on loopback" {
     export MOCK_BUSY_PORTS="8123 8124"
     run make --no-print-directory -C "$REPO_ROOT" SHELL=/bin/bash \
@@ -112,6 +160,26 @@ setup() {
     grep -Fx -- "127.0.0.1:8125:8000" "$MOCK_ARGS_LOG"
     grep -Fx -- "serve" "$MOCK_ARGS_LOG"
     grep -Fx -- "--dev-addr=0.0.0.0:8000" "$MOCK_ARGS_LOG"
+    [ ! -e "$MOCK_STOPPED" ]
+}
+
+@test "server stops its container when readiness times out and reports stop failures" {
+    export MOCK_CURL_STATUS=1
+    run --separate-stderr make --no-print-directory -C "$REPO_ROOT" \
+        SHELL=/bin/bash DOCS_PORT=8123 docs-serve
+    [ "$status" -ne 0 ]
+    [[ "$stderr" == *"Documentation server did not start on port 8123"* ]]
+    [ -s "$MOCK_STOPPED" ]
+    [ ! -e "$MOCK_RUNNING" ]
+    cmp "$MOCK_CONTAINER_NAME" "$MOCK_STOPPED"
+
+    export MOCK_STOP_FAIL=1
+    run --separate-stderr make --no-print-directory -C "$REPO_ROOT" \
+        SHELL=/bin/bash DOCS_PORT=8123 docs-serve
+    [ "$status" -ne 0 ]
+    [[ "$stderr" == *"Failed to stop documentation container"* ]]
+    [[ "$stderr" == *"Documentation server did not start on port 8123"* ]]
+    [ -e "$MOCK_RUNNING" ]
 }
 
 @test "server reports terminal and readiness failures" {
@@ -135,6 +203,7 @@ setup() {
         SHELL=/bin/bash DOCS_PORT=8123 docs-serve
     [ "$status" -ne 0 ]
     [[ "$stderr" == *"Documentation server did not start on port 8123"* ]]
+    [[ "$stderr" == *"Could not inspect documentation container"* ]]
     [[ "$output" != *"Documentation server: http"* ]]
 }
 
