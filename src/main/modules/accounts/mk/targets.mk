@@ -23,6 +23,8 @@ accounts: ## Generate target/accounts.csv for ACCOUNT_TYPE
 	output_dir=$$(dirname "$$output"); \
 	mkdir -p "$$output_dir"; \
 	output_path=$$(cd "$$output_dir" && pwd)/$$(basename "$$output"); \
+	display_dir=$$(realpath --relative-to="$(RUN_DIR)" -- "$$output_dir") || \
+		{ $(call log_error,"Unable to resolve Accounts CSV path"); exit 1; } >&2; \
 	if ! docker image inspect "$(ACCOUNTS_IMAGE)" >/dev/null 2>&1; then \
 		$(call log_info,"Building $(ACCOUNTS_IMAGE) from src/main/modules/accounts/docker/Dockerfile.python"); \
 		$(MAKE) --no-print-directory accounts-build || exit $$?; \
@@ -47,6 +49,6 @@ accounts: ## Generate target/accounts.csv for ACCOUNT_TYPE
 		exit $$status; \
 	fi; \
 	mv -f "$$output_tmp" "$$output_path"; \
-	$(call log_success,"Accounts CSV generated: $$output_path")
+	$(call log_success,"Accounts CSV generated: $$display_dir/$${output_path##*/}")
 
 endif

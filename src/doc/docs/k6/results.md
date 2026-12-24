@@ -13,7 +13,8 @@ target/abcdesktop/<VERSION>/k6/reports-<timestamp>/
 `<script>` is the entry-point filename without its directory or extension.
 `K6_REPORTS_DIR` changes the destination; `k6-campaign-all` adds a subdirectory
 for each journey and replica comparisons add one for the deployment mode and
-replica count. The log includes the export decision
+replica count. The displayed log path is relative to the project root, even for
+an absolute `K6_REPORTS_DIR`. The log includes the export decision
 and, when exported, the Prometheus `testid`.
 The script basename, profile and timestamp do not prevent collisions between
 runs with the same basename and profile in the same second and reports directory.
@@ -47,10 +48,15 @@ retain their sessions, so not every VU contributes to disconnect metrics.
 This separate mode does not use the HTTP journey thresholds below.
 `abcdesktop_ws_journeys` counts attempts and must be greater than zero;
 `abcdesktop_ws_journey_success` must be 100%. A successful iteration signs
-in, obtains a usable desktop token, opens the WebSocket, sends `hello`, holds
-the connection for the configured time, closes it locally and disconnects
-the named user. No reply to `hello` is required. The shared
+in, obtains a usable desktop token, opens the WebSocket, sends `hello`, receives
+a `hello` with its correlation identifier during the configured hold time, closes locally with
+code 1000 and disconnects the named user. A `hello` from another connection
+does not satisfy the check. The shared
 `abcdesktop_logout_success` threshold still applies to teardown.
+
+Broadcast disables HTTP connection reuse by default, which adds connection
+setup overhead to HTTP metrics. See [configuration](configuration.md) to
+override this behavior.
 
 The first failed sign-in or user-token refresh aborts the entire WebSocket
 run immediately, including for transient authentication errors. Concurrent
@@ -65,7 +71,10 @@ difference is only an approximation of active connections and can be
 inaccurate after interruption. k6 also reports `ws_connecting`,
 `ws_session_duration`, `ws_msgs_sent` and `ws_msgs_received`; `ws_sessions`
 counts connection attempts, not concurrent connections. Performance thresholds
-should be chosen after measuring a baseline.
+should be chosen after measuring a baseline. `abcdesktop_ws_hello_duration`
+measures milliseconds from sending a `hello` to receiving its matching echo;
+it has no samples for missing echoes and no default performance threshold.
+`ws_connecting` measures connection establishment, not broadcast delivery.
 
 Received broadcast messages are also counted by their JSON `method`, using
 metrics such as `abcdesktop_ws_messages_received_hello`,
@@ -82,7 +91,8 @@ Unknown or missing methods, malformed JSON and binary messages that are not
 valid UTF-8 count as `abcdesktop_ws_messages_received_other`. Both text and
 UTF-8 binary messages are classified; their contents are not logged or used
 as metric names or tags. Unobserved types need not appear in the summary.
-No message type is required for a successful journey.
+The hello counter includes messages from other connections and is not by
+itself proof that the probe received its own echo.
 
 The local close does not prove that the server acknowledged closure, and a
 successful run does not establish that the real deployment behaves like the
@@ -94,14 +104,15 @@ isolated simulated server. Cleanup has the limits described below.
 `abcdesktop_websockify_journey_success` must be 100%. Success requires
 sign-in, desktop launch, a WebSocket upgrade, receipt of a syntactically valid
 and supported RFB version banner, sending the selected protocol version,
-receipt of a nonempty security offer, local closure and named-user disconnect.
+VNC password authentication, local closure and named-user disconnect.
 `abcdesktop_websockify_rfb_banners` counts accepted banners and
-`abcdesktop_websockify_security_offers` counts complete nonempty offers. The shared
-`abcdesktop_logout_success` threshold applies to teardown.
+`abcdesktop_websockify_auth_success` counts successful VNC authentications.
+`abcdesktop_websockify_negotiation_duration` measures milliseconds from the
+connection attempt until negotiation completes or fails (including timeouts).
+The shared `abcdesktop_logout_success` threshold applies to teardown.
 
-The probe does not check client support for the offered security types, select
-a type, authenticate to VNC or verify display
-rendering. A successful local close does not prove server acknowledgment,
+The probe requires VNC Authentication (type 2) and the desktop's `vncpassword`;
+it does not verify display rendering. A successful local close does not prove server acknowledgment,
 and an accepted logout does not prove the pod has disappeared.
 
 ## Desktop transport verdict

@@ -1,0 +1,4 @@
+nav:
+  - Overview: index.md
+  - PyOS API: api-pyos
+  - WebSockets: websockets

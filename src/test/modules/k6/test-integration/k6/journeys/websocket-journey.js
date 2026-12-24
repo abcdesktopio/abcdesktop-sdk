@@ -1,4 +1,4 @@
-import { options as productionOptions } from '../../../../../../main/modules/k6/src/lib/websocket/common/options.js';
+import { options as productionOptions } from '../../../../../../main/modules/k6/src/k6-ws-broadcast.js';
 
 export { default, setup, teardown } from '../../../../../../main/modules/k6/src/k6-ws-broadcast.js';
 export const options = {

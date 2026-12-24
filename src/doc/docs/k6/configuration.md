@@ -13,6 +13,7 @@ and accepted values. The runtime defaults are defined in
 | `K6_SCENARIOS` | `smoke load stress spike` | Space-separated profiles for a campaign; add `soak` explicitly |
 | `K6_TARGET` | `k6-api-pyos` | Journey target for `make k6-campaign` |
 | `K6_SCALE` | `1` | Positive decimal multiplier for VU targets, not durations |
+| `K6_NO_CONNECTION_REUSE` | Script default | Set to `true` to disable reuse of k6 HTTP connections, or `false` to enable it |
 | `K6_ACCOUNTS_CSV` | `/accounts.csv` | CSV path inside the k6 container |
 | `ACCOUNT_TYPE` | `OpenLDAP` | Account population: `OpenLDAP`, `Test` or `all` |
 | `K6_APP` | `firefox` | `firefox`, `libreoffice`, `gimp`, `console` or `none` |
@@ -36,12 +37,22 @@ make k6-api-pyos K6_SCENARIO=load K6_APP=none
 make k6-api-pyos K6_SCENARIO=stress K6_LAUNCH_DESKTOP=false K6_APP=none
 make k6-api-pyos K6_CLEANUP_TIMEOUT_MS=120000
 make k6-ws-broadcast K6_SCENARIO=load K6_SCALE=0.25 K6_WS_HOLD_MS=30000
+make k6-ws-broadcast K6_NO_CONNECTION_REUSE=false
+make k6-api-pyos K6_NO_CONNECTION_REUSE=true
 make k6-ws-broadcast ACCOUNT_TYPE=OpenLDAP K6_SCENARIO=load K6_SCALE=0.6 K6_WS_HOLD_MS=60000
 make k6-ws-terminals K6_SCENARIO=smoke
 make k6-ws-sound K6_SCENARIO=load K6_SCALE=0.4
 make k6-campaign K6_TARGET=k6-ws-sound K6_SCENARIOS="smoke load"
 make k6-ws-websockify-rfb ACCOUNT_TYPE=OpenLDAP K6_WEBSOCKIFY_TIMEOUT_MS=10000
 ```
+
+Broadcast disables HTTP connection reuse by default. Other scripts retain their
+existing defaults unless `K6_NO_CONNECTION_REUSE` is supplied. This setting
+applies to k6 HTTP requests, including setup and teardown; it does not change
+WebSocket reuse or Chromium's own network connections. Disabling reuse adds
+connection-establishment overhead, so HTTP performance results are not directly
+comparable with runs that reuse connections. The setting is passed as a native
+k6 environment variable; direct k6 users can set it in the process environment.
 
 `K6_APP=none` still opens desktops unless `K6_LAUNCH_DESKTOP=false` is also
 set. Application names select a WM class in the deployment's own catalog,

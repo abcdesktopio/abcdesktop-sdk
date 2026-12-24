@@ -123,7 +123,7 @@ In particular, a host-side health-check failure occurs before k6 starts and
 produces no k6 metrics. Some setup failures may not emit selectable series
 either; use the command output and local reports to investigate.
 The browser completed counter includes failed iterations; sound messages do
-not prove audio playback and RFB offers do not prove VNC authentication.
+not prove audio playback; a successful VNC authentication does not prove rendering.
 
 Aggregate checks are not the functional verdict: successful unrelated checks
 can dilute an application failure. Use the

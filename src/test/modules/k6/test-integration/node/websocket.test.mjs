@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import { createHash } from 'node:crypto';
+import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runK6 } from './support/run-k6.mjs';
-import { frame, consumeFrames } from './support/websocket.mjs';
+import { frame, consumeFrames, observeWebsocketErrors } from './support/websocket.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../..');
 const entry = path.join(root, 'src/test/modules/k6/test-integration/k6/journeys/websocket-journey.js');
@@ -22,7 +24,26 @@ const knownMethods = [
   ['speaker.available', 'speaker_available'], ['download', 'download'],
 ];
 
-test('broadcast journey uses a real k6 client and handles WebSocket failures', { timeout: 90000 }, async () => {
+test('WebSocket fixture reports peer resets and propagates other socket errors', { timeout: 5000 }, async (t) => {
+  let resolveReset;
+  const reset = new Promise((resolve) => { resolveReset = resolve; });
+  const server = net.createServer((socket) => observeWebsocketErrors(socket, resolveReset));
+  t.after(() => server.close());
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const client = net.connect(server.address().port, '127.0.0.1');
+  t.after(() => client.destroy());
+  await once(client, 'connect');
+  client.resetAndDestroy();
+  assert.equal((await reset).code, 'ECONNRESET');
+
+  const socket = new EventEmitter();
+  observeWebsocketErrors(socket, () => assert.fail('unexpected reset'));
+  const unexpected = Object.assign(new Error('unexpected socket error'), { code: 'EIO' });
+  assert.throws(() => socket.emit('error', unexpected), (error) => error === unexpected);
+});
+
+test('broadcast journey uses a real k6 client and handles WebSocket failures', { timeout: 90000 }, async (t) => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'k6-websocket-'));
   const csv = path.join(temp, 'accounts.csv');
   const concurrentCsv = path.join(temp, 'concurrent-accounts.csv');
@@ -41,15 +62,18 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
   let refreshes = 0;
   let faultAuthFailed = false;
   const authCounts = new Map();
+  const httpRequests = [];
   let hello;
   let hellos = [];
   let upgradeUrl;
+  let upgradeUrls = [];
   let websockifyVersion;
   let websockifyConnections = 0;
   const sockets = new Set();
   const websocketSockets = new Set();
   let peakWebsockets = 0;
   const server = http.createServer((req, res) => {
+    httpRequests.push({ url: req.url, socket: req.socket });
     let text = '';
     req.on('data', (chunk) => { text += chunk; });
     req.on('end', () => {
@@ -78,6 +102,7 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
         payload = { result: fault === 'missing-token' ? { expire_in: 360 } : {
           authorization: desktopToken, expire_in: fault === 'expired' ? 0 : fault.startsWith('refresh') ? 1 : 360,
           target_ip: '127.0.0.1',
+          vncpassword: 'test-vnc-password',
           websocketrouting: fault === 'websockify-bridge' ? 'bridge' : 'route',
         } };
         if (fault === 'launch-error') {
@@ -108,7 +133,10 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
     socket.on('close', () => sockets.delete(socket));
   });
   server.on('upgrade', (req, socket) => {
+    const connectionFault = fault || 'normal';
+    observeWebsocketErrors(socket, () => t.diagnostic(`WebSocket peer reset connection (scenario: ${connectionFault})`));
     upgradeUrl = req.url;
+    upgradeUrls.push(req.url);
     if (fault === 'reject') {
       socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
       return;
@@ -120,21 +148,32 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
     peakWebsockets = Math.max(peakWebsockets, websocketSockets.size);
     socket.once('close', () => websocketSockets.delete(socket));
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-    if (fault === 'premature') {
-      socket.end(frame(8, Buffer.from([0x03, 0xe8])));
+    if (fault === 'premature' || fault === 'bad-close') {
+      socket.end(frame(8, Buffer.from([0x03, fault === 'bad-close' ? 0xe9 : 0xe8])));
       return;
     }
     if (req.url.startsWith('/websockify?')) {
       websockifyConnections++;
-      let connectionVersion;
+      let rfbStage = 'version';
       consumeFrames(socket, (opcode, payload) => {
         if (opcode === 8) {
           if (!socket.writableEnded) socket.end(frame(8, payload));
           return;
         }
-        assert.equal(opcode, 2, 'RFB version must use a binary WebSocket message');
-        assert.equal(connectionVersion, undefined, 'only the RFB version may be sent');
-        connectionVersion = payload.toString();
+        assert.equal(opcode, 2, 'RFB messages must be binary');
+        if (rfbStage === 'selection') {
+          assert.deepEqual(payload, Buffer.from([2]));
+          rfbStage = 'response';
+          socket.write(frame(2, Buffer.alloc(16, 1)));
+          return;
+        }
+        if (rfbStage === 'response') {
+          assert.equal(payload.length, 16);
+          rfbStage = 'complete';
+          socket.write(frame(2, Buffer.alloc(4)));
+          return;
+        }
+        assert.equal(rfbStage, 'version');
         websockifyVersion = payload.toString();
         if (fault === 'websockify-security-timeout') return;
         if (fault === 'websockify-security-empty') {
@@ -146,10 +185,19 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
         } else if (fault === 'websockify-rfb33' || fault === 'websockify-rfb33-empty') {
           socket.write(frame(2, Buffer.from([0, 0])));
           socket.write(frame(2, Buffer.from([0, fault === 'websockify-rfb33' ? 2 : 0])));
+          if (fault === 'websockify-rfb33') {
+            rfbStage = 'response';
+            socket.write(frame(2, Buffer.alloc(16, 1)));
+          } else {
+            socket.write(frame(2, Buffer.from([0, 0])));
+            socket.write(frame(2, Buffer.from([0, 6, ...Buffer.from('denied')])));
+          }
         } else if (fault === 'websockify-split') {
+          rfbStage = 'selection';
           socket.write(frame(2, Buffer.from([2, 1])));
           socket.write(frame(2, Buffer.from([2])));
         } else {
+          rfbStage = 'selection';
           socket.write(frame(2, Buffer.from([1, 2])));
         }
       });
@@ -182,7 +230,8 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
         if (fault === 'message-types') {
           for (const [method] of knownMethods) {
             const type = method === 'window.list' ? 2 : 1;
-            socket.write(frame(type, Buffer.from(JSON.stringify({ method, data: `été-${desktopToken}` }))));
+            const message = method === 'hello' ? payload : Buffer.from(JSON.stringify({ method, data: `été-${desktopToken}` }));
+            socket.write(frame(type, message));
           }
           for (const [type, message] of [
             [1, `{"method":"${desktopToken}"}`],
@@ -191,8 +240,14 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
             [1, 'null'],
             [2, Buffer.from([0xff])],
           ]) socket.write(frame(type, Buffer.from(message)));
+        } else if (fault === 'wrong-hello' || fault === 'wrong-method') {
+          const other = fault === 'wrong-hello' ? { ...hello, k6_probe_id: 'another-probe' } :
+            { ...hello, method: 'keepalive' };
+          socket.write(frame(1, Buffer.from(JSON.stringify(other))));
         } else if (fault !== 'no-messages') {
           socket.write(frame(1, Buffer.from('{"method":"keepalive"}')));
+          socket.write(frame(fault === 'text-hello' ? 1 : 2, payload));
+          if (fault === 'duplicate-hello') socket.write(frame(2, payload));
         }
       } else if (opcode === 8 && fault !== 'unresponsive-close') {
         socket.end(frame(8, payload));
@@ -206,24 +261,27 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
       '-e', `BASE_URL=http://127.0.0.1:${server.address().port}`,
       '-e', `ACCOUNTS_CSV=${csv}`, '-e', 'ACCOUNT_TYPE=Test',
       '-e', 'SCALE=0.1', '-e', 'APP=none',
-      '-e', 'WS_HOLD_MS=30', entry,
+      '-e', 'WS_HOLD_MS=150', entry,
     ];
-    const faults = ['', 'reject', 'premature', 'unresponsive-close', 'missing-token', 'expired',
+    const faults = ['', 'text-hello', 'duplicate-hello', 'reject', 'premature', 'bad-close', 'unresponsive-close', 'missing-token', 'expired',
       'auth-error', 'launch-error', 'disconnect-error'];
     if (process.env.RUN_K6_SLOW_WS_TIMEOUT === '1') faults.push('connect-timeout');
     for (fault of faults) {
       hello = undefined;
       upgradeUrl = undefined;
+      const previousRequests = httpRequests.length;
       const previousLogouts = logouts;
       const previousDisconnects = disconnects;
       const currentArgs = [...args];
       if (fault === 'connect-timeout') currentArgs.splice(currentArgs.length - 1, 0, '-e', 'TEST_MAX_DURATION=70s');
       const started = Date.now();
       const result = await runK6(currentArgs);
-      const failed = fault && fault !== 'unresponsive-close';
+      const failed = fault && !['unresponsive-close', 'text-hello', 'duplicate-hello'].includes(fault);
       assert.equal(result.code, fault === 'auth-error' ? 108 : failed ? 99 : 0, `${fault}: ${result.output}`);
+      if (fault === 'reject') assert.match(result.output, /status=403/);
+      if (fault === 'bad-close') assert.match(result.output, /close=1001/);
       const output = await fs.readFile(metrics, 'utf8');
-      for (const secret of [desktopToken, 'test-user-token', 'test-password']) {
+      for (const secret of [desktopToken, 'test-user-token', 'test-password', 'test-vnc-password']) {
         assert.ok(!result.output.includes(secret), `${fault}: secret in logs`);
         assert.ok(!output.includes(secret), `${fault}: secret in metrics`);
       }
@@ -233,16 +291,42 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
       assert.equal(logouts, previousLogouts + 1, `${fault}: teardown`);
       assert.equal(disconnects, previousDisconnects + (fault === 'auth-error' ? 0 : 1), `${fault}: disconnect`);
       if (fault === 'connect-timeout') assert.ok(Date.now() - started >= 59000, 'handshake timeout');
-      if (!fault) {
+      if (!fault || fault === 'text-hello' || fault === 'duplicate-hello') {
         assert.equal(upgradeUrl, `/broadcast?jwt_token=${desktopToken}`);
         assert.equal(hello.method, 'hello');
-        assert.equal(hello.user.userid, 'test-user');
-        assert.equal(hello.user.authorization, desktopToken);
+        assert.deepEqual(hello.user, { name: 'k6 broadcast probe' });
+        assert.ok(hello.k6_probe_id);
+        assert.ok(!JSON.stringify(hello).includes(desktopToken));
+        assert.ok(!JSON.stringify(hello).includes('test-vnc-password'));
         assert.ok(points.some((point) => point.metric === 'ws_msgs_received' && point.type === 'Point'));
+        const durations = points.filter((point) => point.metric === 'abcdesktop_ws_hello_duration' &&
+          point.type === 'Point');
+        assert.equal(durations.length, 1, fault);
+        assert.ok(durations[0].data.value >= 0);
+        if (!fault) {
+          const journeyRequests = httpRequests.slice(previousRequests)
+            .filter((request) => ['/API/auth/auth', '/API/composer/launchdesktop', '/API/auth/disconnect'].includes(request.url))
+            .slice(0, 3);
+          assert.equal(journeyRequests.length, 3);
+          assert.equal(new Set(journeyRequests.map((request) => request.socket)).size, 3,
+            'broadcast HTTP connections must not be reused by default');
+        }
       }
       await fs.rm(metrics, { force: true });
     }
     assert.equal(launches, faults.length - 1);
+
+    fault = '';
+    const previousRequests = httpRequests.length;
+    const reuse = await runK6(args, { env: { K6_NO_CONNECTION_REUSE: 'false' } });
+    assert.equal(reuse.code, 0, reuse.output);
+    const reusedRequests = httpRequests.slice(previousRequests)
+      .filter((request) => ['/API/auth/auth', '/API/composer/launchdesktop', '/API/auth/disconnect'].includes(request.url))
+      .slice(0, 3);
+    assert.equal(reusedRequests.length, 3);
+    assert.equal(new Set(reusedRequests.map((request) => request.socket)).size, 1,
+      'K6_NO_CONNECTION_REUSE=false must restore HTTP reuse');
+    await fs.rm(metrics, { force: true });
 
     fault = 'message-types';
     const messageArgs = [...args];
@@ -264,14 +348,17 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
       .reduce((sum, point) => sum + point.data.value, 0), knownMethods.length + 5);
     await fs.rm(metrics, { force: true });
 
-    fault = 'no-messages';
-    const noMessages = await runK6(args);
-    assert.equal(noMessages.code, 0, noMessages.output);
-    const noMessageOutput = await fs.readFile(metrics, 'utf8');
-    const noMessagePoints = noMessageOutput.trim().split('\n').map((line) => JSON.parse(line))
-      .filter((point) => point.type === 'Point');
-    assert.ok(!noMessagePoints.some((point) => point.metric.startsWith('abcdesktop_ws_messages_received_')));
-    await fs.rm(metrics, { force: true });
+    for (fault of ['no-messages', 'wrong-hello', 'wrong-method']) {
+      const noEcho = await runK6(args);
+      assert.equal(noEcho.code, 99, noEcho.output);
+      assert.match(noEcho.output, /hello=false/);
+      const points = (await fs.readFile(metrics, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
+        .filter((point) => point.type === 'Point');
+      assert.ok(!points.some((point) => point.metric === 'abcdesktop_ws_hello_duration'));
+      assert.equal(points.some((point) => point.metric === 'abcdesktop_ws_messages_received_hello'),
+        fault === 'wrong-hello');
+      await fs.rm(metrics, { force: true });
+    }
 
     fault = '';
     websocketSockets.clear();
@@ -285,7 +372,8 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
     const success = await runK6(concurrent);
     assert.equal(success.code, 0, success.output);
     assert.equal(peakWebsockets, 3, 'three WebSockets must be open concurrently');
-    assert.deepEqual(new Set(hellos.map((message) => message.user.userid)), new Set(['user-1', 'user-2', 'user-3']));
+    assert.equal(new Set(hellos.map((message) => message.k6_probe_id)).size, 3);
+    assert.ok(hellos.every((message) => message.user.name === 'k6 broadcast probe'));
     assert.equal(logouts - previousLogouts, 3);
     await fs.rm(metrics, { force: true });
 
@@ -310,6 +398,7 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
       const previousRefreshes = refreshes;
       const previousLogouts = logouts;
       hellos = [];
+      upgradeUrls = [];
       const multiple = [...args];
       multiple.splice(multiple.length - 1, 0, '-e', 'SCALE=2', '-e', 'TEST_VUS=2', '-e', 'TEST_ITERATIONS=2');
       const result = await runK6(multiple);
@@ -317,9 +406,9 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
       assert.equal(launches - previousLaunches, 3, fault);
       assert.equal(refreshes - previousRefreshes, 1, fault);
       assert.equal(logouts - previousLogouts, 2, fault);
-      const anonymousHellos = hellos.filter((message) => message.user.userid.startsWith('k6-anonymous-'));
-      assert.equal(anonymousHellos.length, fault === 'refresh' ? 2 : 1, fault);
-      if (fault === 'refresh') assert.equal(anonymousHellos[1].user.authorization, `${desktopToken}-refreshed`);
+      assert.equal(hellos.length, fault === 'refresh' ? 4 : 3, fault);
+      assert.equal(upgradeUrls.some((url) => url.includes(`${desktopToken}-refreshed`)), fault === 'refresh');
+      assert.ok(hellos.every((message) => !JSON.stringify(message).includes(desktopToken)));
       assert.ok(!result.output.includes(desktopToken), `${fault}: token in logs`);
       assert.ok(!(await fs.readFile(metrics, 'utf8')).includes(desktopToken), `${fault}: token in metrics`);
       await fs.rm(metrics, { force: true });
@@ -356,6 +445,7 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
     const inspected = await runK6(['inspect', '-e', `ACCOUNTS_CSV=${csv}`, '-e', 'ACCOUNT_TYPE=Test', productionEntry]);
     assert.equal(inspected.code, 0, inspected.output);
     const options = JSON.parse(inspected.output);
+    assert.equal(options.noConnectionReuse, true);
     assert.equal(options.scenarios.users.executor, 'ramping-vus');
     assert.equal(options.scenarios.users.gracefulStop, '26m20s');
     assert.equal(options.scenarios.users.gracefulRampDown, '26m20s');
@@ -412,8 +502,11 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
         point.type === 'Point' && point.data.value === (succeeded ? 1 : 0)), fault);
       assert.equal(points.filter((point) => point.metric === 'abcdesktop_websockify_rfb_banners' &&
         point.type === 'Point').length, hasVersion ? 1 : 0, fault);
-      assert.equal(points.filter((point) => point.metric === 'abcdesktop_websockify_security_offers' &&
+      assert.equal(points.filter((point) => point.metric === 'abcdesktop_websockify_auth_success' &&
         point.type === 'Point').length, succeeded ? 1 : 0, fault);
+      assert.equal(points.filter((point) => point.metric === 'abcdesktop_websockify_negotiation_duration' &&
+        point.type === 'Point').length, fault === 'websockify-bridge' ? 0 : 1, fault);
+      if (fault === 'websockify-rfb33-empty') assert.match(result.output, /refus VNC : denied/);
       const expectedVersion = fault.startsWith('websockify-rfb33') ? '003.003' :
         fault === 'websockify-rfb37' ? '003.007' : '003.008';
       assert.equal(websockifyVersion, hasVersion ? `RFB ${expectedVersion}\n` : undefined, fault);
@@ -428,6 +521,7 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
       '-e', 'ACCOUNT_TYPE=Test', websockifyEntry]);
     assert.equal(inspectedWebsockify.code, 0, inspectedWebsockify.output);
     const websockifyOptions = JSON.parse(inspectedWebsockify.output);
+    assert.notEqual(websockifyOptions.noConnectionReuse, true);
     assert.equal(websockifyOptions.scenarios.users.executor, 'ramping-vus');
     assert.ok(!websockifyOptions.systemTags.includes('url'));
     assert.ok(!websockifyOptions.systemTags.includes('error'));
@@ -453,6 +547,17 @@ test('broadcast journey uses a real k6 client and handles WebSocket failures', {
     }
 
     fault = 'websockify-text';
+    const requestsBeforeOverride = httpRequests.length;
+    const noReuse = await runK6(websockifyArgs, { env: { K6_NO_CONNECTION_REUSE: 'true' } });
+    assert.equal(noReuse.code, 0, noReuse.output);
+    const overrideRequests = httpRequests.slice(requestsBeforeOverride)
+      .filter((request) => ['/API/auth/auth', '/API/composer/launchdesktop', '/API/auth/disconnect'].includes(request.url))
+      .slice(0, 3);
+    assert.equal(overrideRequests.length, 3);
+    assert.equal(new Set(overrideRequests.map((request) => request.socket)).size, 3,
+      'K6_NO_CONNECTION_REUSE=true must disable reuse for another k6 journey');
+    await fs.rm(metrics, { force: true });
+
     authCounts.clear();
     const beforeProfileConnections = websockifyConnections;
     const beforeProfileLogouts = logouts;

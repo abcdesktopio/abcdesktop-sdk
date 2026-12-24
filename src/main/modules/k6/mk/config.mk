@@ -37,6 +37,8 @@ K6_SCENARIOS ?= $(K6_SCENARIOS_DEFAULT)
 # than 1/4.
 K6_SCALE_DEFAULT := 1
 K6_SCALE ?= $(K6_SCALE_DEFAULT)
+# Empty uses the selected script's default; true/false overrides it for k6 HTTP requests.
+K6_NO_CONNECTION_REUSE ?=
 # Generated CSV path inside the k6 container. Override to use another mounted CSV.
 K6_ACCOUNTS_CSV_DEFAULT := /accounts.csv
 K6_ACCOUNTS_CSV ?= $(K6_ACCOUNTS_CSV_DEFAULT)
@@ -99,6 +101,7 @@ K6_BASE = docker run --rm -i \
 	--env "BASE_URL=$(K6_BASE_URL)" \
 	--env "SCENARIO=$(K6_SCENARIO)" \
 	--env "SCALE=$(K6_SCALE)" \
+	$(if $(strip $(K6_NO_CONNECTION_REUSE)),--env "K6_NO_CONNECTION_REUSE=$(K6_NO_CONNECTION_REUSE)") \
 	--env "ACCOUNTS_CSV=$(K6_ACCOUNTS_CSV)" \
 	--env "ACCOUNT_TYPE=$(ACCOUNT_TYPE)" \
 	--env "APP=$(K6_APP)" \

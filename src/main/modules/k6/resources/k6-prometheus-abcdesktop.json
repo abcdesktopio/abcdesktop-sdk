@@ -2888,7 +2888,7 @@
       "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "none" } },
       "targets": [
         { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "sum by (testid) (k6_abcdesktop_websockify_rfb_banners_total{testid=~\"$testid\"})", "legendFormat": "Bannières - {{testid}}", "refId": "A" },
-        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "sum by (testid) (k6_abcdesktop_websockify_security_offers_total{testid=~\"$testid\"})", "legendFormat": "Offres - {{testid}}", "refId": "B" }
+        { "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }, "expr": "sum by (testid) (k6_abcdesktop_websockify_auth_success_total{testid=~\"$testid\"})", "legendFormat": "Authentifications - {{testid}}", "refId": "B" }
       ],
       "title": "Websockify - négociation RFB",
       "type": "timeseries"

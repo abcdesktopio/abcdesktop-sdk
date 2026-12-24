@@ -1,0 +1,5 @@
+nav:
+  - Overview and authentication: index.md
+  - Desktop lifecycle: desktop.md
+  - Applications: applications.md
+  - Endpoint inventory: reference.md

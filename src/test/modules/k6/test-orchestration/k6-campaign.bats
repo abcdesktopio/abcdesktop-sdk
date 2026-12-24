@@ -255,7 +255,7 @@ setup() {
             [ "$status" -eq 0 ]
             [[ "$output" == *"Running k6 script=$script scenario=load "* ]]
             log_file="$(printf '%s\n' "$output" | sed -n 's/^Log file: //p')"
-            [ -f "$log_file" ]
+            [ -f "$REPO_ROOT/$log_file" ]
             name="${script##*/}"
             name="${name%.*}"
             filename="${log_file##*/}"
@@ -266,6 +266,26 @@ setup() {
             grep -Fx -- "/reports/summary-$name-load-$stamp.json" "$MOCK_ARGS_LOG"
             grep -Fx -- "/scripts/$script" "$MOCK_ARGS_LOG"
         done
+    done
+}
+
+@test "k6 displays log paths relative to the project root" {
+    reports="$BATS_TEST_TMPDIR/reports with spaces"
+    relative_reports="$(realpath --relative-to="$REPO_ROOT" -- "$BATS_TEST_TMPDIR")/reports with spaces"
+    for reports_dir in "$reports" "$relative_reports"; do
+        : > "$MOCK_ARGS_LOG"
+        run make --no-print-directory -C "$REPO_ROOT" \
+            SHELL=/bin/bash K6_REPORTS_DIR="$reports_dir" \
+            K6_PROMETHEUS=false k6-ws-websockify-rfb
+        [ "$status" -eq 0 ]
+        log_file="$(printf '%s\n' "$output" | sed -n 's/^Log file: //p')"
+        [[ "$log_file" == "$relative_reports/k6-ws-websockify-rfb-smoke-"*".log" ]]
+        [ -f "$REPO_ROOT/$log_file" ]
+        if [[ "$reports_dir" == /* ]]; then
+            grep -Fx -- "$reports_dir:/reports" "$MOCK_ARGS_LOG"
+        else
+            grep -Fx -- "$REPO_ROOT/$reports_dir:/reports" "$MOCK_ARGS_LOG"
+        fi
     done
 }
 
@@ -371,6 +391,24 @@ setup() {
     grep -Fx -- "app=none" "$MOCK_ARGS_LOG"
     grep -Fx -- "LAUNCH_DESKTOP=true" "$MOCK_ARGS_LOG"
     grep -Fx -- "WS_HOLD_MS=250" "$MOCK_ARGS_LOG"
+}
+
+@test "HTTP connection reuse override is passed only when supplied" {
+    for entry in "k6-ws-broadcast false" "k6-api-pyos true" "k6-ws-sound true"; do
+        read -r target value <<< "$entry"
+        : > "$MOCK_ARGS_LOG"
+        run make --no-print-directory -C "$REPO_ROOT" \
+            SHELL=/bin/bash K6_REPORTS_DIR="$BATS_TEST_TMPDIR/reports" \
+            K6_PROMETHEUS=false K6_NO_CONNECTION_REUSE="$value" "$target"
+        [ "$status" -eq 0 ]
+        grep -Fx -- "K6_NO_CONNECTION_REUSE=$value" "$MOCK_ARGS_LOG"
+    done
+    : > "$MOCK_ARGS_LOG"
+    run make --no-print-directory -C "$REPO_ROOT" \
+        SHELL=/bin/bash K6_REPORTS_DIR="$BATS_TEST_TMPDIR/reports" \
+        K6_PROMETHEUS=false K6_NO_CONNECTION_REUSE= k6-ws-broadcast
+    [ "$status" -eq 0 ]
+    ! grep -F -- "K6_NO_CONNECTION_REUSE=" "$MOCK_ARGS_LOG"
 }
 
 @test "k6-ws-websockify-rfb forwards its profile and timeout" {

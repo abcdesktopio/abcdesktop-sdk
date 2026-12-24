@@ -45,11 +45,16 @@ level. Public entry point names and container-side paths are unchanged.
 
 ## Broadcast WebSocket journey
 
+For the application protocol and its 4.5 implementation, see
+[broadcast](../abcdesktop/4.5/websockets/broadcast.md).
+
 Each VU authenticates and opens or reconnects its desktop, then connects to
 `/broadcast` using the **desktop** token returned by `launchdesktop`, not
-the user token. It sends `hello` with the authenticated user and desktop
-fields, holds the connection for `K6_WS_HOLD_MS`, observes incoming messages
-and closes it. It does not require a particular response to `hello`.
+the user token. It sends a `hello` containing a synthetic user name and a
+non-secret correlation identifier, holds the connection for `K6_WS_HOLD_MS`,
+and requires its own `hello` to be broadcast back before closing. The inspected
+4.5 service relays the original message to all connected clients, so the test
+may cause a notification in other browser sessions on that desktop.
 Named users disconnect after each iteration. Anonymous users reuse their
 session and desktop and refresh their desktop token before opening a new
 connection when that token is close to expiry. Teardown uses the same account
@@ -62,30 +67,44 @@ acknowledgment. The newer `k6/websockets` client cannot force an unresponsive
 peer to complete its close handshake in the tested engine. The configured hold
 time is a minimum event-loop timer, not a latency guarantee.
 
+Broadcast disables reuse of k6 HTTP connections by default, avoiding reuse of a
+connection that may expire during the WebSocket hold. This does not change the
+WebSocket connection. See [configuration](configuration.md) to override it or
+use the same option with another k6 journey.
+
 The desktop token is in the connection URL. The WebSocket mode excludes the
 `url` and `error` system tags and uses a static connection name. It does not
 log the WebSocket URL, event payloads or HTTP failure bodies. Do not override
 the system tags to include sensitive URLs or enable verbose HTTP logging;
-external proxies and the deployment may have their own access logs.
+external proxies and the deployment may have their own access logs. Use
+HTTPS/WSS outside local environments. The test does not send desktop credentials
+in the `hello` body, but the desktop token remains in the WebSocket URL.
 
 ## Display WebSocket probe
+
+The application-side path is described in
+[Websockify](../abcdesktop/4.5/websockets/websockify.md).
 
 This independent probe reuses the broadcast journey's sign-in,
 desktop launch, named-user disconnect and teardown. It opens `/websockify`
 with the desktop token and allows `K6_WEBSOCKIFY_TIMEOUT_MS` after the
 WebSocket opens to receive an RFB version banner, send a compatible version,
-and receive the server's security offer. Text or binary messages and data
+receive the server's security offer and authenticate with the desktop's
+`vncpassword`. Text or binary messages and data
 split across messages are accepted. It supports the non-repeater server versions
 recognized by the web client's noVNC and handles both the RFB 3.3 single-type
-and RFB 3.7/3.8 list formats. It does not choose a security type.
+and RFB 3.7/3.8 list formats. It requires VNC Authentication (type 2).
 Bridge routing, which uses a different address in the browser, is unsupported.
 
-This checks neither VNC authentication nor subsequent negotiation, rendering,
-input or automatic reconnection. As with broadcast, the local close does not
+This does not check subsequent negotiation, rendering, input or automatic
+reconnection. As with broadcast, the local close does not
 prove that the server acknowledged closure. The same sensitive URL and
 logging precautions apply.
 
 ## Desktop WebSocket transport probes
+
+See the [WebSocket overview](../abcdesktop/4.5/websockets/index.md) for individual
+protocols and their application-side sequences.
 
 These journeys reuse the broadcast desktop sign-in, account allocation,
 disconnection and cleanup. Each holds its connection for `K6_WS_HOLD_MS`.

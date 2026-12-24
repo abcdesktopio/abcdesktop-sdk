@@ -1,4 +1,5 @@
 nav:
   - Overview: index.md
   - Architecture: architecture.md
+  - Version 4.5: "4.5"
   - Tests and reports: tests.md

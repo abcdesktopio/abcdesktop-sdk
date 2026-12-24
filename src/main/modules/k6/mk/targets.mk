@@ -36,6 +36,7 @@ k6-env: ## Show k6 variables, defaults, and accepted values
 		"K6_SCENARIOS" "$(K6_SCENARIOS_DEFAULT)" "space-separated profile names" "Profiles run by k6-campaign" \
 		"K6_TARGET" "$(K6_TARGET_DEFAULT)" "k6-api-pyos|k6-ws-*|k6-browser-novnc" "Journey target for k6-campaign" \
 		"K6_SCALE" "$(K6_SCALE_DEFAULT)" "positive decimal" "VU multiplier; durations are unchanged" \
+		"K6_NO_CONNECTION_REUSE" "script default" "true|false" "Disable or enable HTTP connection reuse" \
 		"K6_ACCOUNTS_CSV" "$(K6_ACCOUNTS_CSV_DEFAULT)" "container path" "Account CSV mounted for k6" \
 		"ACCOUNT_TYPE" "$(ACCOUNT_TYPE_DEFAULT)" "OpenLDAP|Test|all" "Account population to generate and use" \
 		"K6_APP" "$(K6_APP_DEFAULT)" "firefox|libreoffice|gimp|console|none" "Application launched in the desktop" \
@@ -80,8 +81,10 @@ k6: ## Run K6_SCRIPT with the selected K6_SCENARIO profile
 	@mkdir -p "$(K6_REPORTS_PATH)"
 	@STAMP=$$(date +%Y%m%d-%H%M%S); \
 	LOG="$(K6_REPORTS_PATH)/$(K6_SCRIPT_NAME)-$(K6_SCENARIO)-$$STAMP.log"; \
+	LOG_DIR_DISPLAY=$$(realpath --relative-to="$(RUN_DIR)" -- "$(K6_REPORTS_PATH)") || \
+		{ $(call log_error,"Unable to resolve k6 log path"); exit 1; } >&2; \
 	$(call log_info,"Running k6 script=$(K6_SCRIPT) scenario=$(K6_SCENARIO) version=$(VERSION) namespace=$(NAMESPACE) on $(K6_BASE_URL)..."); \
-	printf 'Log file: %s\n' "$$LOG"; \
+	printf 'Log file: %s/%s\n' "$$LOG_DIR_DISPLAY" "$${LOG##*/}"; \
 	$(resolve-k6-prometheus); \
 	{ \
 		if [ "$$prometheus" = true ]; then \

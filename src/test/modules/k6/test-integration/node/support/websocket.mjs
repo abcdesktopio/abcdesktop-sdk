@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
 
+export function observeWebsocketErrors(socket, onReset) {
+  socket.on('error', (error) => {
+    if (error.code !== 'ECONNRESET') throw error;
+    onReset(error);
+  });
+}
+
 export function frame(opcode, payload = Buffer.alloc(0)) {
   assert.ok(payload.length < 126);
   return Buffer.concat([Buffer.from([0x80 | opcode, payload.length]), payload]);

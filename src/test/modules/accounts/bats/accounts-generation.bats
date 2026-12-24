@@ -28,6 +28,17 @@ load 'helpers'
     grep -Fx -- "PYTHON_VERSION=3.15.3" "$MOCK_ARGS_LOG"
 }
 
+@test "accounts displays the output path relative to the project root" {
+    relative_dir="$(realpath --relative-to="$REPO_ROOT" -- "$BATS_TEST_TMPDIR")"
+    for output_path in "$BATS_TEST_TMPDIR/accounts with spaces.csv" "accounts with spaces.csv"; do
+        run make --no-print-directory -C "$BATS_TEST_TMPDIR" -f "$REPO_ROOT/Makefile" \
+            SHELL=/bin/bash ACCOUNTS_OUTPUT="$output_path" accounts
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"Accounts CSV generated: $relative_dir/accounts with spaces.csv"* ]]
+        [ -f "$BATS_TEST_TMPDIR/accounts with spaces.csv" ]
+    done
+}
+
 @test "accounts builds the Python image when it is missing" {
     export MOCK_ACCOUNTS_IMAGE_MISSING=1
     run make --no-print-directory -C "$REPO_ROOT" SHELL=/bin/bash \

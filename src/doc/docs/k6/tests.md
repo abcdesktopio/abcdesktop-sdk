@@ -133,24 +133,29 @@ code for:
 - Rejected, invalid or timed-out cleanup.
 
 `src/test/modules/k6/test-integration/node/websocket.test.mjs` also runs real k6
-against a loopback WebSocket server: it checks `hello`, successful and
+against a loopback WebSocket server: it checks matching, missing and unrelated
+`hello` messages, text and binary echoes, echo latency, successful and
 premature closes, refused connections, missing or expired desktop tokens,
 anonymous token renewal, cleanup and token exclusion from logs and metrics.
 It also verifies three simultaneously open connections and immediate abort on
 initial or refreshed-user authentication failure.
 Text and binary message classification covers known, unknown and malformed
 messages, including the absence of messages and sensitive-content exclusion.
+A unit test also verifies that an abnormal close fails after closure was requested.
 It checks that an unresponsive close does not block the client; this does not
 verify server acknowledgment. Set `RUN_K6_SLOW_WS_TIMEOUT=1` when running
 that test directly to additionally exercise the engine's 60-second handshake
 timeout.
+The simulated server reports peer connection resets; other socket errors still
+fail the test.
 Set `RUN_K6_SLOW_WS_STOP=1` to also test a 31-second connection that continues
 after a short ramping scenario ends.
 
 The same harness tests the separate websockify probe with the real k6 engine:
-text and split binary RFB banners, RFB 3.3 and 3.7/3.8 security offers,
+text and split binary RFB banners, RFB 3.3 and 3.7/3.8 authentication exchanges,
 malformed or missing messages, premature closure, rejected upgrades, unsupported
 bridge routing, cleanup and secret exclusion from logs and metrics.
+The simulated server accepts a response without validating the password.
 The websockify harness also exercises two VUs and verifies the available
 profile configurations.
 

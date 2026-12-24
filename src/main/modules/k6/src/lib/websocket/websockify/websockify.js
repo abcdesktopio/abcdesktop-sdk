@@ -1,14 +1,16 @@
 /**
- * @file Checks initial RFB negotiation without authenticating to VNC.
+ * @file Checks RFB negotiation and VNC authentication through websockify.
  */
 import ws from 'k6/ws';
-import { Counter } from 'k6/metrics';
+import { Counter, Trend } from 'k6/metrics';
 import { positiveMilliseconds, websockifyUrl } from '../common/config.js';
+import { DESECBCipher } from './des.js';
 
 /** Maximum wait for the initial RFB negotiation, in milliseconds. */
 export const WEBSOCKIFY_TIMEOUT_MS = positiveMilliseconds('WEBSOCKIFY_TIMEOUT_MS', 10000);
 const banners = new Counter('abcdesktop_websockify_rfb_banners');
-const securityOffers = new Counter('abcdesktop_websockify_security_offers');
+const authSuccess = new Counter('abcdesktop_websockify_auth_success');
+const negotiation = new Trend('abcdesktop_websockify_negotiation_duration', true);
 const versions = new Map([
   ['003.003', '003.003'], ['003.006', '003.003'], ['003.007', '003.007'],
   ['003.008', '003.008'], ['003.889', '003.008'], ['004.000', '003.008'],
@@ -16,10 +18,10 @@ const versions = new Map([
 ]);
 
 /**
- * Checks the RFB banner and security offer through websockify without authenticating.
+ * Checks the RFB banner and authenticates with VNC through websockify.
  *
  * @param {string} desktopToken - Desktop authorization token.
- * @param {{websocketrouting?: string}} user - Desktop routing settings.
+ * @param {{websocketrouting?: string, vncpassword?: string}} user - Desktop routing and VNC settings.
  * @returns {boolean} Whether the probe completed and the socket closed without errors.
  */
 export function checkWebsockify(desktopToken, user) {
@@ -37,22 +39,46 @@ export function checkWebsockify(desktopToken, user) {
   let failed = false;
   let reason = 'connection closed before RFB negotiation completed';
   let response;
+  let encodedToken;
+  const start = Date.now();
+  let recorded = false;
+  const recordDuration = () => {
+    if (!recorded) {
+      negotiation.add(Date.now() - start);
+      recorded = true;
+    }
+  };
+  const redact = (value) => {
+    let text = String(value).replace(/([?&]jwt_token=)[^&#\s]*/gi, '$1[REDACTED]');
+    if (typeof desktopToken === 'string' && desktopToken) {
+      for (const token of [desktopToken, encodedToken].filter(Boolean)) {
+        text = text.split(token).join('[REDACTED]');
+      }
+    }
+    return text;
+  };
   try {
+    if (typeof desktopToken === 'string' && desktopToken) encodedToken = encodeURIComponent(desktopToken);
     response = ws.connect(websockifyUrl(desktopToken), { tags: { name: 'websockify' } }, (socket) => {
       /**
        * Records the probe outcome and requests a normal socket close.
        *
-       * @param {boolean} success - Whether the security offer was accepted by the probe.
+       * @param {boolean} success - Whether VNC authentication succeeded.
        * @param {string} error - Failure reason used when the probe fails.
        * @returns {void}
        */
       function finish(success, error) {
         valid = success;
-        if (valid) securityOffers.add(1);
+        recordDuration();
+        if (valid) authSuccess.add(1);
         else reason = error;
         closeRequested = true;
         socket.close(1000);
       }
+
+      let stage = 'version';
+      const send = (a) => socket.sendBinary(new Uint8Array(a).buffer);
+      const next = (s) => { stage = s; pending = []; };
 
       /**
        * Processes fragmented RFB banner and security-offer bytes.
@@ -61,36 +87,49 @@ export function checkWebsockify(desktopToken, user) {
        * @returns {void}
        */
       function receive(bytes) {
-        if (closeRequested) return;
         for (const byte of bytes) {
+          if (closeRequested) return;
           pending.push(byte);
-          if (!version && pending.length === 12) {
+          const n = pending.length;
+
+          if (stage === 'version' && n === 12) {
             const banner = String.fromCharCode(...pending);
-            if (!/^RFB [0-9]{3}\.[0-9]{3}\n$/.test(banner)) {
-              finish(false, 'invalid RFB banner');
-              return;
-            }
             version = versions.get(banner.slice(4, 11));
-            if (!version) {
-              finish(false, 'unsupported RFB version');
-              return;
+            if (!banner.startsWith('RFB ') || banner[11] !== '\n' || !version) {
+              return finish(false, 'bannière RFB invalide');
             }
             banners.add(1);
-            pending = [];
-            socket.sendBinary(new TextEncoder().encode(`RFB ${version}\n`).buffer);
-          } else if (version === '003.003' && pending.length === 4) {
-            finish(pending.some((part) => part !== 0), 'server did not offer an RFB security type');
-            return;
-          } else if (version && version !== '003.003') {
-            const count = pending[0];
-            if (count === 0) {
-              finish(false, 'server did not offer RFB security types');
-              return;
+            send([...`RFB ${version}\n`].map((c) => c.charCodeAt(0)));
+            next('security');
+          } else if (stage === 'security' && version === '003.003') {
+            if (n < 4) continue;
+            const type = ((pending[0] << 24) | (pending[1] << 16) | (pending[2] << 8) | pending[3]) >>> 0;
+            if (type === 0) next('refusal');
+            else if (type !== 2) return finish(false, `type de sécurité ${type}`);
+            else next('challenge');
+          } else if (stage === 'security') {
+            if (pending[0] === 0) {
+              next('refusal');
+              continue;
             }
-            if (pending.length === count + 1) {
-              finish(pending.slice(1).every((type) => type !== 0), 'invalid RFB security offer');
-              return;
-            }
+            if (n < pending[0] + 1) continue;
+            if (!pending.slice(1).includes(2)) return finish(false, `types proposés : ${pending.slice(1)}`);
+            send([2]);                       // VNC Authentication
+            next('challenge');
+          } else if (stage === 'refusal') {
+            if (n < 4) continue;
+            const len = ((pending[0] << 24) | (pending[1] << 16) | (pending[2] << 8) | pending[3]) >>> 0;
+            if (n < 4 + len) continue;
+            return finish(false, `refus VNC : ${pending.slice(4, 4 + len).map((b) => String.fromCharCode(b)).join('')}`);
+          } else if (stage === 'challenge' && n === 16) {
+            if (!user.vncpassword) return finish(false, 'vncpassword absent');
+            const key = new Uint8Array(8);
+            for (let i = 0; i < 8; i++) key[i] = user.vncpassword.charCodeAt(i) || 0;
+            const des = DESECBCipher.importKey(key, { name: 'DES-ECB' }, false, ['encrypt']);
+            send(des.encrypt({ name: 'DES-ECB' }, new Uint8Array(pending)));
+            next('result');
+          } else if (stage === 'result' && n === 4) {
+            return finish(pending.every((b) => b === 0), 'authentification VNC refusée');
           }
         }
       }
@@ -99,9 +138,7 @@ export function checkWebsockify(desktopToken, user) {
         opened = true;
         socket.setTimeout(() => {
           if (!closeRequested) {
-            reason = 'timed out waiting for RFB negotiation';
-            closeRequested = true;
-            socket.close(1000);
+            finish(false, 'timed out waiting for RFB negotiation');
           }
         }, WEBSOCKIFY_TIMEOUT_MS);
       });
@@ -114,11 +151,13 @@ export function checkWebsockify(desktopToken, user) {
       socket.on('close', () => { closed = true; });
     });
   } catch (error) {
-    console.error(`[VU ${__VU}] websockify WebSocket raised an error`);
+    recordDuration();
+    console.error(`[VU ${__VU}] websockify WebSocket raised an error: ${redact(error)}`);
     return false;
   }
+  recordDuration();
   if (response && response.status !== 101) reason = `WebSocket upgrade failed (status=${response.status})`;
   const ok = response && response.status === 101 && opened && closed && closeRequested && valid && !failed;
-  if (!ok) console.error(`[VU ${__VU}] websockify check failed: ${reason}`);
+  if (!ok) console.error(`[VU ${__VU}] websockify check failed: ${redact(reason)}`);
   return Boolean(ok);
 }

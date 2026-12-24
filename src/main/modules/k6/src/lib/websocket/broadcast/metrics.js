@@ -1,7 +1,7 @@
 /**
  * @file Metrics for the independent broadcast WebSocket journey.
  */
-import { Counter, Rate } from 'k6/metrics';
+import { Counter, Rate, Trend } from 'k6/metrics';
 
 /** Number of broadcast journeys started. */
 export const websocketJourneys = new Counter('abcdesktop_ws_journeys');
@@ -13,6 +13,8 @@ export const websocketOpens = new Counter('abcdesktop_ws_opened');
 export const websocketCloses = new Counter('abcdesktop_ws_closed');
 /** Number of broadcast connections closed unexpectedly or with an error. */
 export const websocketUnexpectedCloses = new Counter('abcdesktop_ws_unexpected_closes');
+/** Time from sending hello to receiving its matching broadcast, in milliseconds. */
+export const broadcastHelloDuration = new Trend('abcdesktop_ws_hello_duration', true);
 
 // Restrict metric names to known methods; unknown and malformed messages share one counter.
 const broadcastMethods = [

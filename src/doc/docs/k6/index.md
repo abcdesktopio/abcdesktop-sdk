@@ -82,8 +82,8 @@ because functional probes are not implemented yet.
 
 ## Display WebSocket
 
-The separate probe checks `/websockify` connections and the initial VNC
-version and security-offer exchange, without authenticating or displaying the desktop:
+The separate probe checks `/websockify` connections, RFB negotiation and VNC
+password authentication, without displaying the desktop:
 
 ```sh
 make k6-ws-websockify-rfb ACCOUNT_TYPE=OpenLDAP

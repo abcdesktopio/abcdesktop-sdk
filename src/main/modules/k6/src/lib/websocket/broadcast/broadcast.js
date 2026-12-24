@@ -3,7 +3,9 @@
  */
 import ws from 'k6/ws';
 import { WS_HOLD_MS, broadcastUrl } from '../common/config.js';
-import { recordBroadcastMethod, websocketCloses, websocketOpens, websocketUnexpectedCloses } from './metrics.js';
+import {
+  broadcastHelloDuration, recordBroadcastMethod, websocketCloses, websocketOpens, websocketUnexpectedCloses,
+} from './metrics.js';
 
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
@@ -11,37 +13,49 @@ const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
  * Counts a broadcast message by method without logging its contents.
  *
  * @param {string} text - Message payload decoded as UTF-8.
- * @returns {void}
+ * @returns {{method?: unknown, k6_probe_id?: unknown} | null | undefined} Parsed message, if valid JSON.
  */
 function recordMessage(text) {
-  let method;
+  let message;
   try {
-    method = JSON.parse(text)?.method;
+    message = JSON.parse(text);
   } catch (error) {
     // Malformed messages are counted without logging their potentially sensitive content.
   }
-  recordBroadcastMethod(method);
+  recordBroadcastMethod(message?.method);
+  return message;
 }
 
 /**
- * Opens a broadcast connection, sends hello, and holds it for the configured duration.
+ * Opens a broadcast connection, verifies its hello echo, and holds it for the configured duration.
  *
  * @param {string} desktopToken - Desktop authorization token.
- * @param {object} user - User and desktop data sent with the hello message.
- * @returns {boolean} Whether the connection opened and closed as requested without errors.
+ * @returns {boolean} Whether the echo arrived and the connection closed as requested without errors.
  */
-export function holdBroadcast(desktopToken, user) {
+export function holdBroadcast(desktopToken) {
   let opened = false;
   let closeRequested = false;
   let closed = false;
+  let closeCode;
   let failed = false;
+  let helloReceived = false;
+  let helloSentAt;
+  const probeId = `${__VU}-${__ITER}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   let response;
+  const onMessage = (text) => {
+    const message = recordMessage(text);
+    if (!closeRequested && !helloReceived && message?.method === 'hello' && message.k6_probe_id === probeId) {
+      helloReceived = true;
+      broadcastHelloDuration.add(Date.now() - helloSentAt);
+    }
+  };
   try {
     response = ws.connect(broadcastUrl(desktopToken), { tags: { name: 'broadcast' } }, (socket) => {
       socket.on('open', () => {
         opened = true;
         websocketOpens.add(1);
-        socket.send(JSON.stringify({ method: 'hello', user }));
+        helloSentAt = Date.now();
+        socket.send(JSON.stringify({ method: 'hello', user: { name: 'k6 broadcast probe' }, k6_probe_id: probeId }));
         if (failed) {
           socket.close(1000);
           return;
@@ -54,7 +68,7 @@ export function holdBroadcast(desktopToken, user) {
       socket.on('error', () => {
         failed = true;
       });
-      socket.on('message', recordMessage);
+      socket.on('message', onMessage);
       socket.on('binaryMessage', (data) => {
         let text;
         try {
@@ -63,19 +77,25 @@ export function holdBroadcast(desktopToken, user) {
           recordBroadcastMethod();
           return;
         }
-        recordMessage(text);
+        onMessage(text);
       });
       socket.on('close', (code) => {
         closed = true;
+        closeCode = code;
         websocketCloses.add(1);
         if (!closeRequested || code !== 1000 || failed) websocketUnexpectedCloses.add(1);
       });
     });
   } catch (error) {
-    console.error(`[VU ${__VU}] broadcast WebSocket raised an error`);
+    console.error(`[VU ${__VU}] broadcast WebSocket raised an error (details withheld)`);
     return false;
   }
-  const ok = response && response.status === 101 && opened && closed && closeRequested && !failed;
-  if (!ok) console.error(`[VU ${__VU}] broadcast WebSocket session failed`);
+  const ok = response && response.status === 101 && opened && closed && closeRequested &&
+    closeCode === 1000 && !failed && helloReceived;
+  if (!ok) {
+    const status = typeof response?.status === 'number' ? response.status : 'unavailable';
+    const code = typeof closeCode === 'number' ? closeCode : 'unavailable';
+    console.error(`[VU ${__VU}] broadcast WebSocket session failed (status=${status}, close=${code}, hello=${helloReceived}, error=${failed})`);
+  }
   return Boolean(ok);
 }

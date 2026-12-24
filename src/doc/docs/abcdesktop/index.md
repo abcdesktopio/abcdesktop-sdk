@@ -46,3 +46,7 @@ tunnel on another port; stopping the configured tunnel does not stop tunnels
 on other ports.
 
 See [architecture](architecture.md) and [tests and reports](tests.md).
+
+For the application protocols, see the [4.5 PyOS API](4.5/api-pyos/index.md)
+and [4.5 WebSocket](4.5/websockets/index.md) guides. Those guides describe
+the 4.5 source baseline, distinct from this module's default deployment version.
